@@ -1,0 +1,452 @@
+"use client";
+
+import Image from "next/image";
+import { useCallback, useEffect, useState } from "react";
+import { motion } from "framer-motion";
+import {
+  CheckCircle2,
+  Download,
+  FileDown,
+  FileText,
+  Printer,
+  ShieldCheck,
+} from "lucide-react";
+import {
+  Bar,
+  BarChart,
+  CartesianGrid,
+  Cell,
+  Line,
+  LineChart,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from "recharts";
+import { toast } from "sonner";
+import { BrandLogo } from "@/components/shared/BrandLogo";
+import { ErrorCard } from "@/components/shared/ErrorCard";
+import { SkeletonDashboard } from "@/components/shared/SkeletonDashboard";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Separator } from "@/components/ui/separator";
+import { terraApi } from "@/lib/api";
+import { useTerraStore } from "@/store/useTerraStore";
+import type { ReportPayload } from "@/types";
+
+export function ReportsView() {
+  const results = useTerraStore((s) => s.results);
+  const [report, setReport] = useState<ReportPayload | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  const loadReport = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const payload = await terraApi.report(results);
+      setReport(payload);
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "Unable to compile report preview."
+      );
+    } finally {
+      setLoading(false);
+    }
+  }, [results]);
+
+  useEffect(() => {
+    let active = true;
+    terraApi
+      .report(results)
+      .then((payload) => {
+        if (active) {
+          setReport(payload);
+          setError(null);
+        }
+      })
+      .catch((err) => {
+        if (active) {
+          setError(
+            err instanceof Error
+              ? err.message
+              : "Unable to compile report preview."
+          );
+        }
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [results]);
+
+  const handlePrintOrPdf = (kind: "pdf" | "print") => {
+    if (kind === "pdf") {
+      toast.info("Opening browser PDF print dialog", {
+        description: "Choose 'Save as PDF' as the destination to export.",
+      });
+    }
+    window.print();
+  };
+
+  const handleDownloadCsv = () => {
+    if (!report) return;
+    const { analysis } = report;
+    const rows: string[] = [
+      "Section,Metric,Value,Unit",
+      `Summary,Analysis ID,${analysis.analysisId},ID`,
+      `Summary,Location,"${analysis.location.name}",Region`,
+      `Summary,Window,${analysis.startYear}-${analysis.endYear},Years`,
+      `Summary,Total Area,${analysis.metrics.totalAreaSqKm},sq km`,
+      `Summary,Changed Area,${analysis.metrics.changedAreaSqKm},sq km`,
+      `Summary,Vegetation Loss,-${analysis.metrics.vegetationLossSqKm},sq km`,
+      `Summary,Urban Expansion,+${analysis.metrics.urbanExpansionSqKm},sq km`,
+      `Summary,Water Loss,-${analysis.metrics.waterLossSqKm},sq km`,
+      `Summary,Agriculture Loss,-${analysis.metrics.agricultureLossSqKm},sq km`,
+      "",
+      "Land Class,Area (sq km),Share (%),Change (%)",
+      ...analysis.classDistribution.map(
+        (c) => `"${c.label}",${c.areaSqKm},${c.sharePct},${c.changePct}`
+      ),
+      "",
+      "Hotspot Zone,Transition,Area (sq km),Severity,Confidence",
+      ...analysis.hotspots.map(
+        (h) =>
+          `"${h.zoneName}","${h.transitionType}",${h.areaSqKm},${h.severity},${Math.round(h.confidence * 100)}%`
+      ),
+    ];
+
+    const blob = new Blob([rows.join("\n")], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `${report.reportId.toLowerCase()}.csv`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+    toast.success("CSV dataset exported", {
+      description: `${report.reportId.toLowerCase()}.csv downloaded.`,
+    });
+  };
+
+  if (loading) {
+    return (
+      <div className="mx-auto max-w-6xl px-4 py-8 sm:px-6 lg:px-8">
+        <SkeletonDashboard />
+      </div>
+    );
+  }
+
+  if (error || !report) {
+    return (
+      <div className="mx-auto max-w-4xl px-4 py-12 sm:px-6 lg:px-8">
+        <ErrorCard
+          message={error ?? "Report preview unavailable."}
+          onRetry={() => void loadReport()}
+        />
+      </div>
+    );
+  }
+
+  const { analysis } = report;
+
+  return (
+    <motion.div
+      initial={{ opacity: 0, y: 12 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{ duration: 0.35 }}
+      className="mx-auto w-full max-w-6xl space-y-6 px-4 py-6 sm:px-6 lg:px-8"
+    >
+      {/* Action Toolbar (Hidden during Print) */}
+      <div className="no-print flex flex-col justify-between gap-4 md:flex-row md:items-center">
+        <div>
+          <Badge
+            variant="outline"
+            className="border-[#00E5A0]/40 bg-[#00E5A0]/10 text-[#00E5A0]"
+          >
+            Audit-Ready Deliverable
+          </Badge>
+          <h1 className="mt-2 text-2xl font-bold tracking-tight text-white sm:text-3xl">
+            Environmental Intelligence Report Preview
+          </h1>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2.5">
+          <Button
+            type="button"
+            onClick={() => handlePrintOrPdf("pdf")}
+            className="gap-1.5 bg-[#00E5A0] text-xs font-semibold text-[#060B14] hover:bg-[#00E5A0]/90"
+          >
+            <FileDown className="size-4" />
+            <span>Download PDF</span>
+          </Button>
+          <Button
+            type="button"
+            variant="outline"
+            onClick={() => handlePrintOrPdf("print")}
+            className="gap-1.5 border-[#203047] bg-[#0B1220] text-xs text-slate-200 hover:border-[#00C8FF]/50"
+          >
+            <Printer className="size-4" />
+            <span>Print</span>
+          </Button>
+          <Button
+            type="button"
+            variant="outline"
+            onClick={handleDownloadCsv}
+            className="gap-1.5 border-[#203047] bg-[#0B1220] text-xs text-slate-200 hover:border-[#00E5A0]/50"
+          >
+            <Download className="size-4" />
+            <span>Download CSV</span>
+          </Button>
+        </div>
+      </div>
+
+      {/* Printable Report Document Surface */}
+      <Card className="print-surface border-[#203047] bg-[#0B1220] shadow-2xl">
+        <CardHeader className="border-b border-[#203047] p-6 sm:p-8">
+          <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-start">
+            <div className="flex items-start gap-3">
+              <BrandLogo className="no-print" />
+              <div>
+                <p className="font-mono text-xs font-semibold text-[#00E5A0]">
+                  REPORT ID: {report.reportId}
+                </p>
+                <CardTitle className="mt-1 text-xl font-bold text-white sm:text-2xl">
+                  {report.title}
+                </CardTitle>
+                <p className="mt-1 text-xs text-slate-400">
+                  Prepared for: {report.preparedFor}
+                </p>
+              </div>
+            </div>
+            <div className="space-y-1 text-left font-mono text-xs text-slate-400 sm:text-right">
+              <p>
+                AOI: {analysis.location.latitude.toFixed(4)}°N,{" "}
+                {analysis.location.longitude.toFixed(4)}°E
+              </p>
+              <p>
+                Window: {analysis.startYear} – {analysis.endYear}
+              </p>
+              <p>Source: {analysis.satelliteSource}</p>
+            </div>
+          </div>
+        </CardHeader>
+
+        <CardContent className="space-y-8 p-6 sm:p-8">
+          {/* Executive Summary */}
+          <section className="space-y-3">
+            <h2 className="flex items-center gap-2 text-sm font-semibold tracking-wider text-[#00C8FF] uppercase">
+              <FileText className="size-4" />
+              Executive Summary
+            </h2>
+            <p className="text-sm leading-relaxed text-slate-300">
+              {report.executiveSummary}
+            </p>
+          </section>
+
+          <Separator className="bg-[#203047]" />
+
+          {/* Statistics Grid */}
+          <section className="space-y-4">
+            <h2 className="text-sm font-semibold tracking-wider text-[#00E5A0] uppercase">
+              Quantitative Change Statistics
+            </h2>
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+              <div className="rounded-xl border border-[#203047] bg-[#111C2E]/80 p-3">
+                <p className="text-[11px] text-slate-400">Total AOI</p>
+                <p className="mt-1 font-mono text-base font-bold text-white">
+                  {analysis.metrics.totalAreaSqKm} km²
+                </p>
+              </div>
+              <div className="rounded-xl border border-[#203047] bg-[#111C2E]/80 p-3">
+                <p className="text-[11px] text-slate-400">Changed Area</p>
+                <p className="mt-1 font-mono text-base font-bold text-[#00C8FF]">
+                  {analysis.metrics.changedAreaSqKm} km²
+                </p>
+              </div>
+              <div className="rounded-xl border border-[#203047] bg-[#111C2E]/80 p-3">
+                <p className="text-[11px] text-slate-400">Vegetation Loss</p>
+                <p className="mt-1 font-mono text-base font-bold text-[#00E5A0]">
+                  -{analysis.metrics.vegetationLossSqKm} km²
+                </p>
+              </div>
+              <div className="rounded-xl border border-[#203047] bg-[#111C2E]/80 p-3">
+                <p className="text-[11px] text-slate-400">Urban Growth</p>
+                <p className="mt-1 font-mono text-base font-bold text-red-400">
+                  +{analysis.metrics.urbanExpansionSqKm} km²
+                </p>
+              </div>
+              <div className="rounded-xl border border-[#203047] bg-[#111C2E]/80 p-3">
+                <p className="text-[11px] text-slate-400">Water Loss</p>
+                <p className="mt-1 font-mono text-base font-bold text-[#00C8FF]">
+                  -{analysis.metrics.waterLossSqKm} km²
+                </p>
+              </div>
+              <div className="rounded-xl border border-[#203047] bg-[#111C2E]/80 p-3">
+                <p className="text-[11px] text-slate-400">Agro Loss</p>
+                <p className="mt-1 font-mono text-base font-bold text-amber-400">
+                  -{analysis.metrics.agricultureLossSqKm} km²
+                </p>
+              </div>
+            </div>
+          </section>
+
+          {/* Satellite Imagery Captures */}
+          <section className="space-y-4">
+            <h2 className="text-sm font-semibold tracking-wider text-[#00C8FF] uppercase">
+              Multi-Temporal Satellite Evidence
+            </h2>
+            <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+              <div className="overflow-hidden rounded-xl border border-[#203047] bg-[#060B14]">
+                <Image
+                  src={analysis.comparisonAssets.beforeImageUrl}
+                  alt={`Baseline ${analysis.startYear}`}
+                  width={1200}
+                  height={750}
+                  className="aspect-[16/10] w-full object-cover"
+                />
+                <div className="p-2.5 text-xs font-medium text-slate-300">
+                  Baseline Scene ({analysis.startYear})
+                </div>
+              </div>
+              <div className="overflow-hidden rounded-xl border border-[#203047] bg-[#060B14]">
+                <Image
+                  src={analysis.comparisonAssets.afterImageUrl}
+                  alt={`Target ${analysis.endYear}`}
+                  width={1200}
+                  height={750}
+                  className="aspect-[16/10] w-full object-cover"
+                />
+                <div className="p-2.5 text-xs font-medium text-[#00E5A0]">
+                  Target Scene ({analysis.endYear})
+                </div>
+              </div>
+              <div className="overflow-hidden rounded-xl border border-[#203047] bg-[#060B14]">
+                <Image
+                  src={analysis.comparisonAssets.changeOverlayUrl}
+                  alt="AI Change Mask"
+                  width={1200}
+                  height={750}
+                  className="aspect-[16/10] w-full object-cover"
+                />
+                <div className="p-2.5 text-xs font-medium text-[#00C8FF]">
+                  AI Change Segmentation Mask
+                </div>
+              </div>
+            </div>
+          </section>
+
+          {/* Embedded Report Charts */}
+          <section className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+            <div className="rounded-xl border border-[#203047] bg-[#111C2E]/60 p-4">
+              <h3 className="mb-3 text-xs font-semibold text-white">
+                Land Cover Area Breakdown (km²)
+              </h3>
+              <div className="h-[220px]">
+                <ResponsiveContainer width="100%" height="100%">
+                  <BarChart data={analysis.classDistribution}>
+                    <CartesianGrid strokeDasharray="3 3" stroke="#203047" />
+                    <XAxis dataKey="key" stroke="#94A3B8" fontSize={11} />
+                    <YAxis stroke="#94A3B8" fontSize={11} />
+                    <Tooltip
+                      contentStyle={{
+                        backgroundColor: "#0B1220",
+                        borderColor: "#203047",
+                        borderRadius: "8px",
+                        fontSize: "11px",
+                      }}
+                    />
+                    <Bar dataKey="areaSqKm" radius={[5, 5, 0, 0]}>
+                      {analysis.classDistribution.map((entry) => (
+                        <Cell key={entry.key} fill={entry.color} />
+                      ))}
+                    </Bar>
+                  </BarChart>
+                </ResponsiveContainer>
+              </div>
+            </div>
+
+            <div className="rounded-xl border border-[#203047] bg-[#111C2E]/60 p-4">
+              <h3 className="mb-3 text-xs font-semibold text-white">
+                Annual NDVI Biomass Trajectory
+              </h3>
+              <div className="h-[220px]">
+                <ResponsiveContainer width="100%" height="100%">
+                  <LineChart data={analysis.annualTrend}>
+                    <CartesianGrid strokeDasharray="3 3" stroke="#203047" />
+                    <XAxis dataKey="year" stroke="#94A3B8" fontSize={11} />
+                    <YAxis stroke="#94A3B8" fontSize={11} />
+                    <Tooltip
+                      contentStyle={{
+                        backgroundColor: "#0B1220",
+                        borderColor: "#203047",
+                        borderRadius: "8px",
+                        fontSize: "11px",
+                      }}
+                    />
+                    <Line
+                      type="monotone"
+                      dataKey="ndviMean"
+                      name="Mean NDVI"
+                      stroke="#00E5A0"
+                      strokeWidth={2.5}
+                      dot={{ r: 3 }}
+                    />
+                  </LineChart>
+                </ResponsiveContainer>
+              </div>
+            </div>
+          </section>
+
+          {/* Key Findings & Policy Recommendations */}
+          <section className="grid grid-cols-1 gap-6 md:grid-cols-2">
+            <div className="rounded-xl border border-[#203047] bg-[#111C2E]/70 p-4">
+              <h3 className="mb-3 flex items-center gap-2 text-xs font-semibold tracking-wider text-[#00E5A0] uppercase">
+                <CheckCircle2 className="size-4" />
+                Key Detected Findings
+              </h3>
+              <ul className="space-y-2 text-xs leading-relaxed text-slate-300">
+                {report.keyFindings.map((finding) => (
+                  <li key={finding} className="flex gap-2">
+                    <span className="mt-1 size-1.5 shrink-0 rounded-full bg-[#00E5A0]" />
+                    <span>{finding}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+
+            <div className="rounded-xl border border-[#203047] bg-[#111C2E]/70 p-4">
+              <h3 className="mb-3 flex items-center gap-2 text-xs font-semibold tracking-wider text-[#00C8FF] uppercase">
+                <ShieldCheck className="size-4" />
+                Policy & Mitigation Actions
+              </h3>
+              <ul className="space-y-2 text-xs leading-relaxed text-slate-300">
+                {report.recommendations.map((rec) => (
+                  <li key={rec} className="flex gap-2">
+                    <span className="mt-1 size-1.5 shrink-0 rounded-full bg-[#00C8FF]" />
+                    <span>{rec}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          </section>
+
+          {/* Model Reliability Footer */}
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#203047] pt-4 font-mono text-[11px] text-slate-400">
+            <span>
+              Verified by TerraFormer Siamese Swin-U-Net · Accuracy{" "}
+              {report.validationSnapshot.accuracy}% · F1{" "}
+              {report.validationSnapshot.f1Score}% · IoU{" "}
+              {report.validationSnapshot.iou}%
+            </span>
+            <span>Generated {new Date(report.generatedAt).toLocaleDateString()}</span>
+          </div>
+        </CardContent>
+      </Card>
+    </motion.div>
+  );
+}

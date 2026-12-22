@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 750" width="1200" height="750">
+  <defs>
+    <linearGradient id="ndviBg18" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#052e16"/>
+      <stop offset="50%" stop-color="#065f46"/>
+      <stop offset="100%" stop-color="#047857"/>
+    </linearGradient>
+    <pattern id="gridN18" width="60" height="60" patternUnits="userSpaceOnUse">
+      <path d="M 60 0 L 0 0 0 60" fill="none" stroke="#e2e8f0" stroke-opacity="0.08" stroke-width="1"/>
+    </pattern>
+  </defs>
+  <rect width="1200" height="750" fill="url(#ndviBg18)"/>
+  <!-- High NDVI forest canopy -->
+  <path d="M0,0 L760,0 C710,120 690,200 610,270 C540,330 430,360 350,430 C270,500 180,610 0,680 Z" fill="#00e5a0" fill-opacity="0.55"/>
+  <ellipse cx="220" cy="180" rx="170" ry="110" fill="#10b981" opacity="0.72"/>
+  <ellipse cx="440" cy="140" rx="140" ry="95" fill="#34d399" opacity="0.62"/>
+  <!-- Water (negative NDVI) -->
+  <path d="M1200,190 C1050,240 970,310 890,370 C835,412 805,455 760,520 C710,590 660,670 610,750 L1200,750 Z" fill="#082f49"/>
+  <ellipse cx="645" cy="465" rx="68" ry="26" fill="#00e5a0" opacity="0.8"/>
+  <!-- Moderate NDVI cropland -->
+  <g fill="#84cc16" opacity="0.65">
+    <rect x="330" y="450" width="222" height="102" rx="4"/>
+  </g>
+  <!-- Low NDVI urban -->
+  <g fill="#f59e0b" opacity="0.65">
+    <rect x="740" y="340" width="90" height="65" rx="4"/>
+    <rect x="840" y="295" width="78" height="55" rx="4"/>
+  </g>
+  <rect width="1200" height="750" fill="url(#gridN18)"/>
+  <rect x="24" y="24" width="380" height="44" rx="8" fill="#060b14" fill-opacity="0.82" stroke="#203047"/>
+  <text x="40" y="51" fill="#00e5a0" font-family="ui-monospace, monospace" font-size="14" font-weight="600">SPECTRAL INDEX · NDVI BASELINE · T1</text>
+</svg>

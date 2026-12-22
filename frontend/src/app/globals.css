@@ -1,0 +1,217 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+@import "shadcn/tailwind.css";
+
+@custom-variant dark (&:is(.dark *));
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --font-sans: var(--font-inter), ui-sans-serif, system-ui, sans-serif;
+  --font-mono: var(--font-mono), ui-monospace, SFMono-Regular, monospace;
+  --font-heading: var(--font-inter), ui-sans-serif, system-ui, sans-serif;
+  --color-sidebar-ring: var(--sidebar-ring);
+  --color-sidebar-border: var(--sidebar-border);
+  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+  --color-sidebar-primary: var(--sidebar-primary);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar: var(--sidebar);
+  --color-chart-5: var(--chart-5);
+  --color-chart-4: var(--chart-4);
+  --color-chart-3: var(--chart-3);
+  --color-chart-2: var(--chart-2);
+  --color-chart-1: var(--chart-1);
+  --color-ring: var(--ring);
+  --color-input: var(--input);
+  --color-border: var(--border);
+  --color-destructive: var(--destructive);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-accent: var(--accent);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-muted: var(--muted);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-secondary: var(--secondary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-primary: var(--primary);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-popover: var(--popover);
+  --color-card-foreground: var(--card-foreground);
+  --color-card: var(--card);
+  --radius-sm: calc(var(--radius) * 0.6);
+  --radius-md: calc(var(--radius) * 0.8);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) * 1.4);
+  --radius-2xl: calc(var(--radius) * 1.8);
+}
+
+:root,
+.dark {
+  --background: #060b14;
+  --foreground: #f8fafc;
+  --card: #111c2e;
+  --card-foreground: #f8fafc;
+  --popover: #0b1220;
+  --popover-foreground: #f8fafc;
+  --primary: #00e5a0;
+  --primary-foreground: #060b14;
+  --secondary: #0b1220;
+  --secondary-foreground: #e2e8f0;
+  --muted: #111c2e;
+  --muted-foreground: #94a3b8;
+  --accent: #00c8ff;
+  --accent-foreground: #060b14;
+  --destructive: #ef4444;
+  --border: #203047;
+  --input: #203047;
+  --ring: #00e5a0;
+  --chart-1: #00e5a0;
+  --chart-2: #00c8ff;
+  --chart-3: #f59e0b;
+  --chart-4: #ef4444;
+  --chart-5: #8b5cf6;
+  --radius: 0.75rem;
+  --sidebar: #0b1220;
+  --sidebar-foreground: #f8fafc;
+  --sidebar-primary: #00e5a0;
+  --sidebar-primary-foreground: #060b14;
+  --sidebar-accent: #111c2e;
+  --sidebar-accent-foreground: #f8fafc;
+  --sidebar-border: #203047;
+  --sidebar-ring: #00e5a0;
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+  html {
+    @apply font-sans scroll-smooth;
+    color-scheme: dark;
+  }
+  body {
+    @apply bg-[#060B14] text-slate-50 antialiased selection:bg-[#00E5A0]/25 selection:text-[#00E5A0];
+  }
+}
+
+.glass-panel {
+  background: rgba(11, 18, 32, 0.78);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border: 1px solid #203047;
+}
+
+.glass-card {
+  background: rgba(17, 28, 46, 0.75);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  border: 1px solid #203047;
+}
+
+.gis-grid-bg {
+  background-image:
+    linear-gradient(to right, rgba(32, 48, 71, 0.25) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(32, 48, 71, 0.25) 1px, transparent 1px);
+  background-size: 36px 36px;
+}
+
+@keyframes shimmer-sweep {
+  0% {
+    background-position: -200% 0;
+  }
+  100% {
+    background-position: 200% 0;
+  }
+}
+
+.shimmer-surface {
+  background: linear-gradient(
+    90deg,
+    rgba(17, 28, 46, 0.85) 25%,
+    rgba(32, 48, 71, 0.65) 50%,
+    rgba(17, 28, 46, 0.85) 75%
+  );
+  background-size: 200% 100%;
+  animation: shimmer-sweep 1.8s infinite linear;
+}
+
+/* Custom sleek scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: #060b14;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #203047;
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #2e4566;
+}
+
+/* MapLibre dark overrides */
+.maplibregl-ctrl-group {
+  background: rgba(11, 18, 32, 0.88) !important;
+  border: 1px solid #203047 !important;
+  border-radius: 0.625rem !important;
+  overflow: hidden;
+  box-shadow: 0 10px 25px rgba(0, 0, 0, 0.45) !important;
+}
+
+.maplibregl-ctrl-group button {
+  background-color: transparent !important;
+  color: #e2e8f0 !important;
+  border-bottom-color: #203047 !important;
+}
+
+.maplibregl-ctrl-group button:hover {
+  background-color: rgba(0, 229, 160, 0.14) !important;
+}
+
+.maplibregl-ctrl-icon {
+  filter: invert(0.92);
+}
+
+.maplibregl-ctrl-scale {
+  background: rgba(6, 11, 20, 0.82) !important;
+  border-color: #00c8ff !important;
+  color: #e2e8f0 !important;
+  font-size: 11px !important;
+  padding: 2px 6px !important;
+  border-radius: 4px;
+}
+
+.maplibregl-popup-content {
+  background: #0b1220 !important;
+  color: #f8fafc !important;
+  border: 1px solid #203047 !important;
+  border-radius: 0.75rem !important;
+  padding: 12px !important;
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.6) !important;
+}
+
+.maplibregl-popup-tip {
+  border-top-color: #0b1220 !important;
+}
+
+@media print {
+  body {
+    background: #ffffff !important;
+    color: #0f172a !important;
+  }
+  .no-print {
+    display: none !important;
+  }
+  .print-surface {
+    background: #ffffff !important;
+    color: #0f172a !important;
+    border-color: #cbd5e1 !important;
+    box-shadow: none !important;
+  }
+}

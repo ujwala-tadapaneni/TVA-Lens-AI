@@ -1,0 +1,60 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 750" width="1200" height="750">
+  <defs>
+    <linearGradient id="sea18" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#071d36"/>
+      <stop offset="60%" stop-color="#0b2c4d"/>
+      <stop offset="100%" stop-color="#0e3c62"/>
+    </linearGradient>
+    <linearGradient id="land18" x1="0" y1="0" x2="0.8" y2="1">
+      <stop offset="0%" stop-color="#173828"/>
+      <stop offset="55%" stop-color="#1c4730"/>
+      <stop offset="100%" stop-color="#223e2c"/>
+    </linearGradient>
+    <radialGradient id="hill18" cx="40%" cy="35%" r="55%">
+      <stop offset="0%" stop-color="#1e6840"/>
+      <stop offset="100%" stop-color="#113823"/>
+    </radialGradient>
+    <pattern id="grid18" width="60" height="60" patternUnits="userSpaceOnUse">
+      <path d="M 60 0 L 0 0 0 60" fill="none" stroke="#94a3b8" stroke-opacity="0.08" stroke-width="1"/>
+    </pattern>
+  </defs>
+  <rect width="1200" height="750" fill="url(#land18)"/>
+  <!-- Eastern Ghats forest canopy -->
+  <path d="M0,0 L760,0 C710,120 690,200 610,270 C540,330 430,360 350,430 C270,500 180,610 0,680 Z" fill="url(#hill18)"/>
+  <ellipse cx="220" cy="180" rx="170" ry="110" fill="#217849" opacity="0.72"/>
+  <ellipse cx="440" cy="140" rx="140" ry="95" fill="#1b6a40" opacity="0.75"/>
+  <ellipse cx="160" cy="400" rx="130" ry="95" fill="#247c4c" opacity="0.65"/>
+  <!-- Bay of Bengal & Harbour -->
+  <path d="M1200,190 C1050,240 970,310 890,370 C835,412 805,455 760,520 C710,590 660,670 610,750 L1200,750 Z" fill="url(#sea18)"/>
+  <!-- Inner Estuary & Mangroves (2018 intact) -->
+  <path d="M780,470 C720,460 660,445 610,470 C580,485 560,520 620,535 C680,550 740,515 780,470 Z" fill="#0d3556"/>
+  <ellipse cx="645" cy="465" rx="68" ry="26" fill="#18804e" opacity="0.88"/>
+  <ellipse cx="695" cy="515" rx="52" ry="20" fill="#1a8f58" opacity="0.85"/>
+  <!-- Agricultural fields (2018 lush) -->
+  <g fill="#376e38" opacity="0.75" stroke="#183620" stroke-width="1.5">
+    <rect x="330" y="450" width="65" height="44" rx="2"/>
+    <rect x="402" y="450" width="58" height="44" rx="2"/>
+    <rect x="330" y="502" width="75" height="50" rx="2"/>
+    <rect x="412" y="502" width="62" height="50" rx="2"/>
+    <rect x="480" y="445" width="72" height="48" rx="2"/>
+    <rect x="255" y="560" width="85" height="52" rx="2"/>
+  </g>
+  <!-- 2018 compact urban core -->
+  <g fill="#64748b" opacity="0.82">
+    <rect x="740" y="340" width="90" height="65" rx="4"/>
+    <rect x="840" y="295" width="78" height="55" rx="4"/>
+    <rect x="670" y="370" width="60" height="45" rx="4"/>
+  </g>
+  <!-- Highway & Coastal road -->
+  <path d="M50,710 Q360,520 690,390 T1160,120" fill="none" stroke="#94a3b8" stroke-width="3" stroke-opacity="0.55"/>
+  <path d="M740,405 L825,455" fill="none" stroke="#94a3b8" stroke-width="4" stroke-opacity="0.6"/>
+  <!-- Subtle clouds & grid -->
+  <rect width="1200" height="750" fill="url(#grid18)"/>
+  <g fill="#cbd5e1" opacity="0.06">
+    <ellipse cx="930" cy="120" rx="140" ry="45"/>
+    <ellipse cx="290" cy="640" rx="110" ry="30"/>
+  </g>
+  <!-- Sensor Metadata Bar -->
+  <rect x="24" y="24" width="380" height="44" rx="8" fill="#060b14" fill-opacity="0.78" stroke="#203047"/>
+  <text x="40" y="51" fill="#e2e8f0" font-family="ui-monospace, monospace" font-size="14" font-weight="600">SENTINEL-2 L2A · TRUE COLOR · 10M · T1</text>
+</svg>
