@@ -1,4 +1,4 @@
-"""PDF report generation for TerraLens AI using ReportLab."""
+"""Professional ReportLab PDF environmental assessment report generator for TerraLens AI."""
 
 from __future__ import annotations
 
@@ -7,109 +7,159 @@ from pathlib import Path
 
 from reportlab.lib import colors
 from reportlab.lib.pagesizes import A4
-from reportlab.lib.styles import getSampleStyleSheet
-from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
+from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
+from reportlab.platypus import Image as RLImage, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 
 from config import DATA_DIR
 
+NAVY = colors.HexColor("#0f172a")
+EMERALD = colors.HexColor("#059669")
+CYAN = colors.HexColor("#0891b2")
+SLATE = colors.HexColor("#475569")
 
-def build_analysis_pdf(analysis_id: str) -> Path:
-    """Generate (or return cached) PDF report for a completed analysis."""
+
+def _footer(canvas, doc) -> None:
+    canvas.saveState()
+    canvas.setFont("Helvetica", 8)
+    canvas.setFillColor(SLATE)
+    canvas.drawString(40, 24, "TerraLens AI — Every Pixel Tells a Story | IGNITE 2026")
+    canvas.drawRightString(A4[0] - 40, 24, f"Page {doc.page}")
+    canvas.restoreState()
+
+
+def build_analysis_pdf(analysis_id: str, force_rebuild: bool = False) -> Path:
+    """Generate (or return cached) polished PDF report for a completed analysis."""
     analysis_dir = DATA_DIR / analysis_id
     pdf_path = analysis_dir / "report.pdf"
-    if pdf_path.exists():
+    if pdf_path.exists() and not force_rebuild:
         return pdf_path
 
     results = json.loads((analysis_dir / "results.json").read_text(encoding="utf-8"))
     hotspots_data = json.loads((analysis_dir / "hotspots.json").read_text(encoding="utf-8"))
+    val_file = analysis_dir / "validation.json"
+    validation = json.loads(val_file.read_text(encoding="utf-8")) if val_file.exists() else {"status": "pending"}
     metrics = results["metrics"]
+    is_sim = results["mode"] == "simulated"
 
-    doc = SimpleDocTemplate(str(pdf_path), pagesize=A4)
+    doc = SimpleDocTemplate(str(pdf_path), pagesize=A4, leftMargin=40, rightMargin=40, topMargin=38, bottomMargin=40)
     styles = getSampleStyleSheet()
-    story = []
+    title_style = ParagraphStyle("TLTitle", parent=styles["Title"], textColor=NAVY, fontSize=20, spaceAfter=4)
+    h2_style = ParagraphStyle("TLH2", parent=styles["Heading2"], textColor=EMERALD, fontSize=13, spaceBefore=10, spaceAfter=5)
+    body_style = ParagraphStyle("TLBody", parent=styles["Normal"], fontSize=9.5, leading=13)
+    badge_color = "#b45309" if is_sim else "#059669"
+    badge_label = "SIMULATED DEMONSTRATION" if is_sim else "GOOGLE EARTH ENGINE SATELLITE DATA"
 
-    story.append(Paragraph("TerraLens AI — Land Transformation Report", styles["Title"]))
-    story.append(Spacer(1, 10))
-    story.append(
+    story = [
+        Paragraph("TerraLens AI — Land Transformation Report", title_style),
         Paragraph(
-            f"<b>Analysis ID:</b> {analysis_id} &nbsp;|&nbsp; "
-            f"<b>Mode:</b> {results['mode'].upper()} (Synthetic Demonstration Data)",
-            styles["Normal"],
-        )
-    )
-    story.append(
+            f"<font color='{badge_color}'><b>{badge_label}</b></font> &nbsp;|&nbsp; "
+            f"<b>Analysis ID:</b> {analysis_id}",
+            body_style,
+        ),
+        Spacer(1, 4),
         Paragraph(
-            f"<b>Location:</b> {results['location']} "
-            f"({results['latitude']}, {results['longitude']}) &nbsp;|&nbsp; "
-            f"<b>Period:</b> {results['start_year']} - {results['end_year']} &nbsp;|&nbsp; "
-            f"<b>Radius:</b> {results['radius_km']} km",
-            styles["Normal"],
-        )
-    )
-    story.append(Spacer(1, 12))
-
-    story.append(Paragraph("Executive Summary", styles["Heading2"]))
-    story.append(Paragraph(results["summary"], styles["Normal"]))
-    story.append(Spacer(1, 12))
-
-    story.append(Paragraph("Area Change Statistics", styles["Heading2"]))
-    table_data = [
-        ["Metric", "Value"],
-        ["Total Area", f"{metrics['total_area_km2']:.4f} km²"],
-        ["Valid Analyzed Area", f"{metrics['valid_analyzed_area_km2']:.4f} km²"],
-        ["Valid Coverage", f"{metrics['valid_coverage_pct']:.2f}%"],
-        ["Total Changed Area (Deduplicated)", f"{metrics['changed_area_km2']:.4f} km²"],
-        ["Vegetation Loss", f"{metrics['vegetation_loss_km2']:.4f} km²"],
-        ["Vegetation Gain", f"{metrics['vegetation_gain_km2']:.4f} km²"],
-        ["Urban Expansion", f"{metrics['urban_expansion_km2']:.4f} km²"],
-        ["Agricultural Loss", f"{metrics['agricultural_loss_km2']:.4f} km²"],
-        ["Water Loss", f"{metrics['water_loss_km2']:.4f} km²"],
-        ["Water Gain", f"{metrics['water_gain_km2']:.4f} km²"],
-        ["Bare Ground Changes", f"{metrics['bare_ground_changes_km2']:.4f} km²"],
+            f"<b>Location:</b> {results['location']} ({results['latitude']}, {results['longitude']}) "
+            f"&nbsp;|&nbsp; <b>Period:</b> {results['start_year']} – {results['end_year']} "
+            f"&nbsp;|&nbsp; <b>Radius:</b> {results['radius_km']} km",
+            body_style,
+        ),
+        Spacer(1, 10),
+        Paragraph("Executive Summary", h2_style),
+        Paragraph(results["summary"], body_style),
+        Spacer(1, 10),
     ]
-    tbl = Table(table_data, colWidths=[240, 180])
-    tbl.setStyle(
-        TableStyle([
-            ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#1e293b")),
-            ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
-            ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
-            ("GRID", (0, 0), (-1, -1), 0.5, colors.grey),
-            ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.whitesmoke, colors.white]),
-            ("PADDING", (0, 0), (-1, -1), 6),
-        ])
-    )
+
+    # Embed before / after / change maps if available
+    img_row = []
+    label_row = []
+    for fname, caption in (("before.png", f"Before ({results['start_year']})"), ("after.png", f"After ({results['end_year']})"), ("changed.png", "Unique Changes")):
+        p = analysis_dir / fname
+        if p.exists():
+            img_row.append(RLImage(str(p), width=155, height=155))
+            label_row.append(caption)
+    if img_row:
+        story.append(Paragraph("Satellite & Change Detection Visuals", h2_style))
+        vis_tbl = Table([img_row, label_row], colWidths=[170] * len(img_row))
+        vis_tbl.setStyle(TableStyle([
+            ("ALIGN", (0, 0), (-1, -1), "CENTER"),
+            ("FONTSIZE", (0, 1), (-1, 1), 8.5),
+            ("TEXTCOLOR", (0, 1), (-1, 1), SLATE),
+            ("PADDING", (0, 0), (-1, -1), 4),
+        ]))
+        story.append(vis_tbl)
+        story.append(Spacer(1, 8))
+
+    story.append(Paragraph("Area Change Statistics", h2_style))
+    stat_rows = [
+        ["Metric", "Area (km²)", "Area (ha)"],
+        ["Total Selected Area", f"{metrics['total_area_km2']:.4f}", f"{metrics.get('total_area_ha', metrics['total_area_km2']*100):.2f}"],
+        ["Valid Analyzed Area", f"{metrics['valid_area_km2']:.4f}", f"{metrics.get('valid_area_ha', metrics['valid_area_km2']*100):.2f}"],
+        ["Unique Changed Area (Deduplicated)", f"{metrics['changed_area_km2']:.4f}", f"{metrics.get('changed_area_ha', metrics['changed_area_km2']*100):.2f}"],
+        ["Tree Cover Loss", f"{metrics.get('tree_loss_km2', 0.0):.4f}", f"{metrics.get('tree_loss_km2', 0.0)*100:.2f}"],
+        ["Vegetation Loss", f"{metrics['vegetation_loss_km2']:.4f}", f"{metrics['vegetation_loss_km2']*100:.2f}"],
+        ["Vegetation Gain", f"{metrics['vegetation_gain_km2']:.4f}", f"{metrics['vegetation_gain_km2']*100:.2f}"],
+        ["Urban Expansion", f"{metrics['urban_expansion_km2']:.4f}", f"{metrics['urban_expansion_km2']*100:.2f}"],
+        ["Agricultural Loss", f"{metrics['agricultural_loss_km2']:.4f}", f"{metrics['agricultural_loss_km2']*100:.2f}"],
+        ["Water Loss", f"{metrics['water_loss_km2']:.4f}", f"{metrics['water_loss_km2']*100:.2f}"],
+        ["Water Gain", f"{metrics['water_gain_km2']:.4f}", f"{metrics['water_gain_km2']*100:.2f}"],
+        ["Bare Land Change", f"{metrics.get('bare_change_km2', metrics.get('bare_ground_changes_km2', 0.0)):.4f}", f"{metrics.get('bare_change_km2', metrics.get('bare_ground_changes_km2', 0.0))*100:.2f}"],
+        ["Uncertain Area", f"{metrics.get('uncertain_area_km2', 0.0):.4f}", f"{metrics.get('uncertain_area_km2', 0.0)*100:.2f}"],
+    ]
+    tbl = Table(stat_rows, colWidths=[255, 130, 125])
+    tbl.setStyle(TableStyle([
+        ("BACKGROUND", (0, 0), (-1, 0), NAVY),
+        ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
+        ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
+        ("GRID", (0, 0), (-1, -1), 0.4, colors.grey),
+        ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.HexColor("#f8fafc"), colors.white]),
+        ("PADDING", (0, 0), (-1, -1), 5),
+        ("FONTSIZE", (0, 0), (-1, -1), 9),
+    ]))
     story.append(tbl)
-    story.append(Spacer(1, 14))
+    story.append(Spacer(1, 8))
 
     hotspots = hotspots_data.get("hotspots", [])
     if hotspots:
-        story.append(Paragraph("Top Environmental Change Hotspots", styles["Heading2"]))
-        hs_rows = [["Rank", "ID", "Center (Lat, Lon)", "Changed Area", "Dominant Change"]]
-        for hs in hotspots:
+        story.append(Paragraph("Top Environmental Change Hotspots (5×5 Grid)", h2_style))
+        hs_rows = [["Rank", "ID", "Center (Lat, Lon)", "Changed km²", "Dominant Change"]]
+        for hs in hotspots[:5]:
             hs_rows.append([
                 str(hs["rank"]),
                 hs["hotspot_id"],
                 f"{hs['center_lat']}, {hs['center_lon']}",
-                f"{hs['changed_area_km2']:.4f} km²",
+                f"{hs['changed_area_km2']:.4f}",
                 hs["dominant_change"],
             ])
-        hs_tbl = Table(hs_rows, colWidths=[45, 65, 130, 95, 125])
-        hs_tbl.setStyle(
-            TableStyle([
-                ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#0f766e")),
-                ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
-                ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
-                ("GRID", (0, 0), (-1, -1), 0.5, colors.grey),
-                ("PADDING", (0, 0), (-1, -1), 5),
-            ])
-        )
+        hs_tbl = Table(hs_rows, colWidths=[45, 60, 150, 95, 160])
+        hs_tbl.setStyle(TableStyle([
+            ("BACKGROUND", (0, 0), (-1, 0), CYAN),
+            ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
+            ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
+            ("GRID", (0, 0), (-1, -1), 0.4, colors.grey),
+            ("PADDING", (0, 0), (-1, -1), 4),
+            ("FONTSIZE", (0, 0), (-1, -1), 8.5),
+        ]))
         story.append(hs_tbl)
-        story.append(Spacer(1, 14))
 
-    story.append(Paragraph("Dataset Limitations", styles["Heading2"]))
+    story.append(Paragraph("Validation Status", h2_style))
+    if validation.get("status") == "completed":
+        story.append(Paragraph(
+            f"Evaluated: {validation['evaluated_samples']} samples | "
+            f"Accuracy: {validation['accuracy']:.4f} | Precision: {validation['precision']:.4f} | "
+            f"Recall: {validation['recall']:.4f} | F1: {validation['f1_score']:.4f} | IoU: {validation['iou']:.4f}",
+            body_style,
+        ))
+    else:
+        story.append(Paragraph("Status: pending — manual reference annotation has not been imported yet.", body_style))
+
+    story.append(Paragraph("Methodology & Limitations", h2_style))
+    story.append(Paragraph(
+        f"Data Source: {results.get('source', results['mode'])}. Dynamic World V1 probabilities are aggregated per seasonal "
+        "window and filtered by confidence thresholds. Unique changed area counts each changed pixel once.",
+        body_style,
+    ))
     for lim in results.get("dataset_limitations", []):
-        story.append(Paragraph(f"• {lim}", styles["Normal"]))
+        story.append(Paragraph(f"• {lim}", body_style))
 
-    doc.build(story)
+    doc.build(story, onFirstPage=_footer, onLaterPages=_footer)
     return pdf_path
-

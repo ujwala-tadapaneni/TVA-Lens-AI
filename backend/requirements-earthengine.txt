@@ -1,0 +1,4 @@
+# Optional Google Earth Engine dependencies (Mission 02)
+earthengine-api>=1.0.0
+google-auth>=2.0.0
+

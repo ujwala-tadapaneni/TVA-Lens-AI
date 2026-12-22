@@ -242,3 +242,28 @@ Returns a downloadable `application/pdf` report (`terralens-report-{id}.pdf`).
 ### 13. `GET /outputs/{id}/{filename}`
 Serves approved PNG image layers only. Any unapproved file or path traversal returns `404`.
 
+---
+
+## Earth Engine Diagnostic Endpoints (Mission 02)
+
+### 14. `GET /api/earth-engine/status`
+Returns fast, cached Earth Engine status (`enabled`, `configured`, `initialized`, `authenticated`, `connected`, `status`, `last_checked`, `error`). Never exposes tokens, credentials, or private filesystem paths.
+
+### 15. `GET /api/earth-engine/datasets`
+Returns cached Sentinel-2 (`COPERNICUS/S2_SR_HARMONIZED`) and Dynamic World (`GOOGLE/DYNAMICWORLD/V1`) verification metadata, tested periods, available bands, and actual image counts.
+
+### 16. `POST /api/earth-engine/test`
+Executes a cooldown-protected connectivity, dataset, and lightweight NDVI test over the fixed Madhurawada region (`lon=83.35, lat=17.82, radius=1km`). Does not accept arbitrary Earth Engine expressions.
+
+### Backward-Compatible `GET /api/health` Addition
+Preserves all Mission 01 fields and adds:
+```json
+"earth_engine": {
+  "enabled": true,
+  "configured": true,
+  "connected": false,
+  "status": "unverified"
+}
+```
+*(Reflects fast in-memory state; does not run live Earth Engine queries on every health check.)*
+

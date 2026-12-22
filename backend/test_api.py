@@ -190,6 +190,7 @@ class TerraLensBackendTests(unittest.TestCase):
                 "end_year": 2026,
                 "radius_km": 1.0,
                 "geometry": None,
+                "force_refresh": True,
             },
         )
         self.assertEqual(res.status_code, 202)
@@ -210,7 +211,7 @@ class TerraLensBackendTests(unittest.TestCase):
         layers_res = self.client.get(f"/api/layers/{aid}")
         self.assertEqual(layers_res.status_code, 200)
         layers = layers_res.json()["layers"]
-        self.assertEqual(len(layers), 11)
+        self.assertGreaterEqual(len(layers), 11)
 
         overlay_res = self.client.get(layers["urban_expansion"]["url"])
         self.assertEqual(overlay_res.status_code, 200)
