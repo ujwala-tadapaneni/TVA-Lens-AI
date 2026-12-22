@@ -11,6 +11,19 @@ __pycache__/
 # Environment variables & secrets
 .env
 .env.*
+!.env.example
+
+# Generated backend data, imagery, reports, and temporary files
+backend/data/
+*.npz
+*.tmp
+*.log
+
+# Credentials & keys
+*service-account*.json
+credentials*.json
+*.pem
+*.key
 
 # IDE / OS
 .vscode/
