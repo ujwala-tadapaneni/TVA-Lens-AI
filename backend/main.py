@@ -2,40 +2,49 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import re
 import threading
+import time
 import uuid
 from pathlib import Path
 from typing import Any
 
-from fastapi import BackgroundTasks, FastAPI, HTTPException, Query
+from fastapi import BackgroundTasks, FastAPI, File, HTTPException, Query, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse, Response
 
+import config
 from analysis import (
-    generate_local_chat_reply,
+    analyze_boundary_intersection,
+    compute_cache_key,
+    export_metrics_csv,
+    list_analysis_history,
+    lookup_cached_analysis_id,
     inspect_pixel,
-    run_simulated_analysis,
+    run_analysis,
     write_status,
 )
 from config import (
     ALLOWED_ORIGINS,
     APPROVED_OUTPUT_FILES,
     DATA_DIR,
-    DATA_MODE,
     MAX_AREA_KM2,
     MAX_CONCURRENT_ANALYSES,
     MAX_RADIUS_KM,
+    MAX_UPLOAD_BYTES,
     MAX_YEAR,
     MIN_RADIUS_KM,
     MIN_YEAR,
     SUGGESTED_REGIONS,
     SUPPORTED_YEARS,
 )
-from models import AnalyzeRequest, ChatRequest
+from models import AnalyzeRequest, BoundaryRequest, ChatRequest, TimelineRequest
 from report import build_analysis_pdf
+from services import ai_service, earth_engine_service as ee_service
+from services.validation_service import build_blind_review_pdf, evaluate_reference_csv
 
 logging.basicConfig(
     level=logging.INFO,
@@ -47,11 +56,14 @@ SAFE_ID_PATTERN = re.compile(r"^[a-zA-Z0-9_-]{4,64}$")
 
 _jobs_lock = threading.Lock()
 _active_jobs: set[str] = set()
+_ee_test_lock = threading.Lock()
+_last_ee_test_ts: float = 0.0
+EE_TEST_COOLDOWN_SECONDS = 5.0
 
 app = FastAPI(
-    title="TerraLens AI",
+    title=config.APP_NAME,
     description="Satellite Image-Based Land Transformation Detection and Environmental Impact Analysis API",
-    version="0.1.0",
+    version=config.PIPELINE_VERSION,
 )
 
 app.add_middleware(
@@ -95,11 +107,11 @@ def _require_completed(analysis_id: str) -> Path:
     return analysis_dir
 
 
-def _background_runner(analysis_id: str, req: AnalyzeRequest) -> None:
+def _background_runner(analysis_id: str, req: AnalyzeRequest, mode: str) -> None:
     try:
-        logger.info("Starting simulated analysis %s for %s", analysis_id, req.location)
-        run_simulated_analysis(analysis_id, req)
-        logger.info("Completed simulated analysis %s", analysis_id)
+        logger.info("Starting %s analysis %s for %s", mode, analysis_id, req.location)
+        run_analysis(analysis_id, req, mode=mode)
+        logger.info("Finished %s analysis %s", mode, analysis_id)
     finally:
         with _jobs_lock:
             _active_jobs.discard(analysis_id)
@@ -109,10 +121,12 @@ def _background_runner(analysis_id: str, req: AnalyzeRequest) -> None:
 def get_health() -> dict[str, Any]:
     with _jobs_lock:
         active_count = len(_active_jobs)
+    ee_status = ee_service.get_earth_engine_status()
     return {
         "status": "ok",
-        "service": "TerraLens AI",
-        "mode": DATA_MODE,
+        "service": config.APP_NAME,
+        "mode": config.DATA_MODE,
+        "pipeline_version": config.PIPELINE_VERSION,
         "supported_years": {"min": MIN_YEAR, "max": MAX_YEAR},
         "geographical_limits": {
             "min_radius_km": MIN_RADIUS_KM,
@@ -123,7 +137,47 @@ def get_health() -> dict[str, Any]:
             "active_jobs": active_count,
             "max_concurrent_jobs": MAX_CONCURRENT_ANALYSES,
         },
+        "earth_engine": {
+            "enabled": ee_status["enabled"],
+            "configured": ee_status["configured"],
+            "connected": ee_status["connected"],
+            "status": ee_status["status"],
+        },
     }
+
+
+@app.get("/api/earth-engine/status")
+def get_earth_engine_status_endpoint() -> dict[str, Any]:
+    return ee_service.get_earth_engine_status()
+
+
+@app.get("/api/earth-engine/datasets")
+def get_earth_engine_datasets_endpoint() -> dict[str, Any]:
+    cached = ee_service.get_cached_datasets()
+    if cached is None:
+        return {
+            "status": "unverified",
+            "mode": "earthengine",
+            "message": "Dataset verification has not been run yet. Call POST /api/earth-engine/test or run scripts/verify_earth_engine.py.",
+            "datasets": {},
+        }
+    return cached
+
+
+@app.post("/api/earth-engine/test")
+async def run_earth_engine_test_endpoint() -> dict[str, Any]:
+    global _last_ee_test_ts
+    with _ee_test_lock:
+        now = time.monotonic()
+        elapsed = now - _last_ee_test_ts
+        if _last_ee_test_ts > 0 and elapsed < EE_TEST_COOLDOWN_SECONDS:
+            retry_after = round(EE_TEST_COOLDOWN_SECONDS - elapsed, 1)
+            raise HTTPException(
+                status_code=429,
+                detail=f"Earth Engine diagnostic test cooldown active. Retry in {retry_after}s.",
+            )
+        _last_ee_test_ts = now
+    return await asyncio.to_thread(ee_service.get_connection_diagnostics, True)
 
 
 @app.get("/api/regions")
@@ -140,8 +194,29 @@ def get_dates() -> dict[str, Any]:
     }
 
 
+@app.get("/api/history")
+def get_history() -> dict[str, Any]:
+    items = list_analysis_history()
+    return {"count": len(items), "analyses": items}
+
+
 @app.post("/api/analyze", status_code=202)
 def create_analysis(req: AnalyzeRequest, background_tasks: BackgroundTasks) -> dict[str, Any]:
+    active_mode = config.DATA_MODE
+
+    if not req.force_refresh and config.CACHE_ENABLED:
+        cache_key = compute_cache_key(req, active_mode)
+        cached_id = lookup_cached_analysis_id(cache_key, active_mode)
+        if cached_id:
+            return {
+                "analysis_id": cached_id,
+                "status": "completed",
+                "progress": 100,
+                "stage": "Loaded from cache",
+                "mode": active_mode,
+                "cached": True,
+            }
+
     analysis_id = uuid.uuid4().hex[:12]
 
     with _jobs_lock:
@@ -159,12 +234,12 @@ def create_analysis(req: AnalyzeRequest, background_tasks: BackgroundTasks) -> d
     initial_status = {
         "analysis_id": analysis_id,
         "status": "processing",
-        "stage": "queued",
+        "stage": "Queued",
         "progress": 0,
-        "mode": DATA_MODE,
+        "mode": active_mode,
     }
     write_status(analysis_dir, initial_status)
-    background_tasks.add_task(_background_runner, analysis_id, req)
+    background_tasks.add_task(_background_runner, analysis_id, req, active_mode)
     return initial_status
 
 
@@ -181,6 +256,26 @@ def get_results(analysis_id: str) -> dict[str, Any]:
     if not results_file.exists():
         raise HTTPException(status_code=404, detail="Analysis results not found")
     return json.loads(results_file.read_text(encoding="utf-8"))
+
+
+@app.get("/api/metadata/{analysis_id}")
+def get_metadata(analysis_id: str) -> dict[str, Any]:
+    analysis_dir = _require_completed(analysis_id)
+    meta_file = analysis_dir / "metadata.json"
+    if not meta_file.exists():
+        raise HTTPException(status_code=404, detail="Metadata not found")
+    return json.loads(meta_file.read_text(encoding="utf-8"))
+
+
+@app.get("/api/limitations/{analysis_id}")
+def get_limitations(analysis_id: str) -> dict[str, Any]:
+    analysis_dir = _require_completed(analysis_id)
+    results = json.loads((analysis_dir / "results.json").read_text(encoding="utf-8"))
+    return {
+        "analysis_id": analysis_id,
+        "mode": results["mode"],
+        "limitations": results.get("dataset_limitations", []),
+    }
 
 
 @app.get("/api/layers/{analysis_id}")
@@ -220,18 +315,120 @@ def get_validation(analysis_id: str) -> dict[str, Any]:
     validation_file = analysis_dir / "validation.json"
     if validation_file.exists():
         return json.loads(validation_file.read_text(encoding="utf-8"))
+    st = _load_status(analysis_dir)
     return {
         "analysis_id": analysis_id,
         "status": "pending",
-        "mode": DATA_MODE,
+        "validation_status": "pending",
+        "mode": st.get("mode", config.DATA_MODE),
         "message": "Validation has not been performed for this analysis.",
     }
+
+
+@app.post("/api/validation/{analysis_id}/import")
+async def import_validation_labels(analysis_id: str, file: UploadFile = File(...)) -> dict[str, Any]:
+    analysis_dir = _require_completed(analysis_id)
+    raw = await file.read()
+    if len(raw) > MAX_UPLOAD_BYTES:
+        raise HTTPException(status_code=422, detail="Uploaded CSV exceeds 5 MB limit")
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise HTTPException(status_code=422, detail="Uploaded file must be UTF-8 encoded CSV") from exc
+
+    st = _load_status(analysis_dir)
+    try:
+        result = evaluate_reference_csv(analysis_id, text, mode=st.get("mode", config.DATA_MODE))
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    # Reflect updated validation_status in results.json
+    res_file = analysis_dir / "results.json"
+    if res_file.exists():
+        res_data = json.loads(res_file.read_text(encoding="utf-8"))
+        res_data["validation_status"] = result["validation_status"]
+        res_file.write_text(json.dumps(res_data, indent=2), encoding="utf-8")
+    return result
+
+
+@app.get("/api/validation/{analysis_id}/sheet")
+def get_validation_sheet(analysis_id: str) -> FileResponse:
+    _require_completed(analysis_id)
+    pdf_path = build_blind_review_pdf(analysis_id)
+    return FileResponse(
+        path=str(pdf_path),
+        media_type="application/pdf",
+        filename=f"terralens-blind-review-{analysis_id}.pdf",
+    )
+
+
+@app.post("/api/boundary/{analysis_id}")
+def check_custom_boundary(analysis_id: str, req: BoundaryRequest) -> dict[str, Any]:
+    _require_completed(analysis_id)
+    return analyze_boundary_intersection(analysis_id, req.name, req.geometry)
+
+
+@app.get("/api/timeline/{analysis_id}")
+def get_timeline(analysis_id: str) -> dict[str, Any]:
+    analysis_dir = _require_completed(analysis_id)
+    tl_file = analysis_dir / "timeline.json"
+    if tl_file.exists():
+        return json.loads(tl_file.read_text(encoding="utf-8"))
+    results = json.loads((analysis_dir / "results.json").read_text(encoding="utf-8"))
+    return {
+        "analysis_id": analysis_id,
+        "mode": results["mode"],
+        "status": "not_generated",
+        "available_years": [results["start_year"], results["end_year"]],
+        "message": "Call POST /api/timeline/{id} to compute yearly snapshots.",
+        "series": [],
+    }
+
+
+@app.post("/api/timeline/{analysis_id}")
+def generate_timeline(analysis_id: str, req: TimelineRequest) -> dict[str, Any]:
+    analysis_dir = _require_completed(analysis_id)
+    results = json.loads((analysis_dir / "results.json").read_text(encoding="utf-8"))
+    years = req.years or [results["start_year"], results["end_year"]]
+    series = []
+    for y in years:
+        if y == results["start_year"]:
+            dist = results["land_cover_before"]
+            label = "before"
+        elif y == results["end_year"]:
+            dist = results["land_cover_after"]
+            label = "after"
+        else:
+            # Never fabricate artificial intermediate years
+            series.append({"year": y, "available": False, "reason": "On-demand snapshot not yet cached for this year."})
+            continue
+        series.append({
+            "year": y,
+            "available": True,
+            "snapshot": label,
+            "vegetation_km2": round(
+                sum(dist.get(c, {}).get("area_km2", 0.0) for c in ("trees", "grass", "flooded_vegetation", "shrub_and_scrub")),
+                4,
+            ),
+            "built_km2": round(dist.get("built", {}).get("area_km2", 0.0), 4),
+            "water_km2": round(dist.get("water", {}).get("area_km2", 0.0), 4),
+            "crops_km2": round(dist.get("crops", {}).get("area_km2", 0.0), 4),
+            "land_cover_distribution": dist,
+        })
+    payload = {
+        "analysis_id": analysis_id,
+        "mode": results["mode"],
+        "status": "completed",
+        "series": series,
+    }
+    (analysis_dir / "timeline.json").write_text(json.dumps(payload, indent=2), encoding="utf-8")
+    return payload
 
 
 @app.post("/api/chat")
 def post_chat(req: ChatRequest) -> dict[str, Any]:
     _require_completed(req.analysis_id)
-    return generate_local_chat_reply(req.analysis_id, req.message)
+    return ai_service.answer_question(req.analysis_id, req.message)
 
 
 @app.get("/api/report/{analysis_id}")
@@ -245,6 +442,23 @@ def get_report(analysis_id: str) -> FileResponse:
     )
 
 
+@app.get("/api/export/{analysis_id}/csv")
+def export_csv(analysis_id: str) -> Response:
+    _require_completed(analysis_id)
+    csv_text = export_metrics_csv(analysis_id)
+    return Response(
+        content=csv_text,
+        media_type="text/csv",
+        headers={"Content-Disposition": f'attachment; filename="terralens-metrics-{analysis_id}.csv"'},
+    )
+
+
+@app.get("/api/export/{analysis_id}/json")
+def export_json(analysis_id: str) -> JSONResponse:
+    analysis_dir = _require_completed(analysis_id)
+    return JSONResponse(content=json.loads((analysis_dir / "results.json").read_text(encoding="utf-8")))
+
+
 @app.get("/outputs/{analysis_id}/{filename}")
 def get_output_file(analysis_id: str, filename: str) -> FileResponse:
     analysis_dir = _validate_analysis_id(analysis_id)
@@ -254,4 +468,3 @@ def get_output_file(analysis_id: str, filename: str) -> FileResponse:
     if not file_path.is_relative_to(analysis_dir.resolve()) or not file_path.exists():
         raise HTTPException(status_code=404, detail="Output file not found")
     return FileResponse(path=str(file_path), media_type="image/png", filename=filename)
-

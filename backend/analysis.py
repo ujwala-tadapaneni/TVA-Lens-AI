@@ -1,11 +1,13 @@
-"""Simulated satellite image processing and change-detection engine."""
+"""Unified TerraLens AI analysis engine supporting both simulated and real Earth Engine modes."""
 
 from __future__ import annotations
 
 import csv
 import hashlib
+import io
 import json
 import math
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Optional
@@ -13,42 +15,43 @@ from typing import Any, Optional
 import numpy as np
 from PIL import Image, ImageDraw
 
-from config import DATA_DIR, DATA_MODE, GRID_SIZE, LAYER_DESCRIPTIONS
+import config
+from config import (
+    CACHE_DIR,
+    DATA_DIR,
+    DW_CLASSES,
+    GRID_SIZE,
+    LAYER_DESCRIPTIONS,
+    MIN_CLASS_PROBABILITY,
+    MIN_VALID_OBSERVATIONS,
+    PIPELINE_VERSION,
+)
 from models import AnalyzeRequest
+from services.change_detection import (
+    DW_CLASS_COLORS,
+    assess_pixel_evidence,
+    compute_full_change_analysis,
+    render_class_map_png,
+    render_overlay_png,
+)
+from services.spectral_indices import (
+    compute_bsi,
+    compute_mndwi,
+    compute_ndbi,
+    compute_ndvi,
+    compute_ndwi,
+    render_index_png,
+    summarize_index,
+)
+from services.validation_service import generate_validation_samples_csv
 
-CLASS_NAMES = {
-    0: "vegetation",
-    1: "urban",
-    2: "agriculture",
-    3: "water",
-    4: "bare_ground",
-}
-
-VEGETATION = 0
-URBAN = 1
-AGRICULTURE = 2
-WATER = 3
-BARE_GROUND = 4
-
-CLASS_COLORS = {
-    VEGETATION: (34, 120, 58),
-    URBAN: (168, 170, 176),
-    AGRICULTURE: (158, 184, 72),
-    WATER: (28, 92, 168),
-    BARE_GROUND: (184, 148, 102),
-}
-
-OVERLAY_COLORS = {
-    "vegetation_loss": (220, 38, 38, 175),       # Red
-    "vegetation_gain": (34, 197, 94, 175),       # Green
-    "urban_expansion": (249, 115, 22, 175),      # Orange
-    "agricultural_loss": (234, 179, 8, 175),     # Yellow
-    "water_loss": (168, 85, 247, 175),           # Purple
-    "water_gain": (6, 182, 212, 175),            # Cyan
-    "bare_ground_changes": (161, 98, 7, 175),    # Brown/Amber
-    "changed": (239, 68, 68, 165),               # Crimson
-    "uncertain": (148, 163, 184, 150),           # Slate
-}
+# Legacy Mission 01 compatibility constants
+VEGETATION = 1  # trees
+URBAN = 6       # built
+AGRICULTURE = 4 # crops
+WATER = 0       # water
+BARE_GROUND = 7 # bare
+CLASS_NAMES = DW_CLASSES
 
 
 def compute_bounds(req: AnalyzeRequest) -> dict[str, float]:
@@ -64,15 +67,66 @@ def compute_bounds(req: AnalyzeRequest) -> dict[str, float]:
             "north": round(max(lats), 6),
         }
 
-    lat_deg = req.radius_km / 111.32
+    radius = req.radius_km if req.radius_km is not None else 1.0
+    lat_deg = radius / 111.32
     cos_lat = max(math.cos(math.radians(req.latitude)), 1e-6)
-    lon_deg = req.radius_km / (111.32 * cos_lat)
+    lon_deg = radius / (111.32 * cos_lat)
     return {
         "west": round(req.longitude - lon_deg, 6),
         "south": round(req.latitude - lat_deg, 6),
         "east": round(req.longitude + lon_deg, 6),
         "north": round(req.latitude + lat_deg, 6),
     }
+
+
+def compute_cache_key(req: AnalyzeRequest, mode: str) -> str:
+    payload = {
+        "mode": mode,
+        "pipeline_version": PIPELINE_VERSION,
+        "lat": round(req.latitude, 5),
+        "lon": round(req.longitude, 5),
+        "radius_km": req.radius_km,
+        "geometry": req.geometry,
+        "start_year": req.start_year,
+        "end_year": req.end_year,
+        "start_month": req.start_month,
+        "end_month": req.end_month,
+        "min_prob": MIN_CLASS_PROBABILITY,
+        "min_obs": MIN_VALID_OBSERVATIONS,
+    }
+    raw = json.dumps(payload, sort_keys=True)
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:16]
+
+
+def lookup_cached_analysis_id(cache_key: str, mode: str) -> Optional[str]:
+    if not config.CACHE_ENABLED:
+        return None
+    cache_file = CACHE_DIR / f"{cache_key}.json"
+    if not cache_file.exists():
+        return None
+    try:
+        entry = json.loads(cache_file.read_text(encoding="utf-8"))
+        aid = entry.get("analysis_id")
+        if not aid or entry.get("mode") != mode:
+            return None
+        adir = DATA_DIR / aid
+        if (adir / "results.json").exists() and (adir / "status.json").exists():
+            st = json.loads((adir / "status.json").read_text(encoding="utf-8"))
+            if st.get("status") == "completed":
+                return str(aid)
+    except Exception:
+        return None
+    return None
+
+
+def _store_cache_mapping(cache_key: str, analysis_id: str, mode: str) -> None:
+    if not config.CACHE_ENABLED:
+        return
+    CACHE_DIR.mkdir(parents=True, exist_ok=True)
+    (CACHE_DIR / f"{cache_key}.json").write_text(
+        json.dumps({"analysis_id": analysis_id, "mode": mode, "cached_at": datetime.now(timezone.utc).isoformat()}),
+        encoding="utf-8",
+    )
 
 
 def compute_change_statistics(
@@ -82,229 +136,185 @@ def compute_change_statistics(
     uncertain_mask: np.ndarray,
     pixel_area_km2: float,
 ) -> dict[str, Any]:
-    """Calculate area statistics and transformation matrix from pixel arrays.
-
-    Each changed pixel is counted at most once in total changed area even when
-    multiple change categories overlap (e.g., vegetation_loss + urban_expansion).
-    """
-    valid = valid_mask.astype(bool)
-    total_pixels = int(before.size)
-    valid_pixels = int(valid.sum())
-
-    veg_loss = valid & (before == VEGETATION) & (after != VEGETATION)
-    veg_gain = valid & (before != VEGETATION) & (after == VEGETATION)
-    urban_exp = valid & (before != URBAN) & (after == URBAN)
-    agri_loss = valid & (before == AGRICULTURE) & (after != AGRICULTURE)
-    water_loss = valid & (before == WATER) & (after != WATER)
-    water_gain = valid & (before != WATER) & (after == WATER)
-    bare_change = valid & (
-        ((before == BARE_GROUND) & (after != BARE_GROUND))
-        | ((before != BARE_GROUND) & (after == BARE_GROUND))
+    """Compatibility wrapper around compute_full_change_analysis."""
+    return compute_full_change_analysis(
+        before=before,
+        after=after,
+        valid_mask=valid_mask,
+        uncertain_mask=uncertain_mask,
+        pixel_area_km2=pixel_area_km2,
+        apply_noise_filter=False,
     )
 
-    # Union of all change masks ensures overlapping categories are counted once.
-    changed_union = (
-        veg_loss
-        | veg_gain
-        | urban_exp
-        | agri_loss
-        | water_loss
-        | water_gain
-        | bare_change
-    )
 
-    total_area_km2 = round(total_pixels * pixel_area_km2, 4)
-    valid_analyzed_area_km2 = round(valid_pixels * pixel_area_km2, 4)
-    changed_area_km2 = round(int(changed_union.sum()) * pixel_area_km2, 4)
-    valid_coverage_pct = round((valid_pixels / total_pixels) * 100.0, 2) if total_pixels else 0.0
-
-    before_dist: dict[str, dict[str, float]] = {}
-    after_dist: dict[str, dict[str, float]] = {}
-    for cls_id, cls_name in CLASS_NAMES.items():
-        b_cnt = int((valid & (before == cls_id)).sum())
-        a_cnt = int((valid & (after == cls_id)).sum())
-        before_dist[cls_name] = {
-            "area_km2": round(b_cnt * pixel_area_km2, 4),
-            "percentage": round((b_cnt / valid_pixels) * 100.0, 2) if valid_pixels else 0.0,
-        }
-        after_dist[cls_name] = {
-            "area_km2": round(a_cnt * pixel_area_km2, 4),
-            "percentage": round((a_cnt / valid_pixels) * 100.0, 2) if valid_pixels else 0.0,
-        }
-
-    transformation_matrix: dict[str, dict[str, float]] = {}
-    for src_id, src_name in CLASS_NAMES.items():
-        row_dict: dict[str, float] = {}
-        for dst_id, dst_name in CLASS_NAMES.items():
-            cnt = int((valid & (before == src_id) & (after == dst_id)).sum())
-            row_dict[dst_name] = round(cnt * pixel_area_km2, 4)
-        transformation_matrix[src_name] = row_dict
-
-    return {
-        "masks": {
-            "vegetation_loss": veg_loss,
-            "vegetation_gain": veg_gain,
-            "urban_expansion": urban_exp,
-            "agricultural_loss": agri_loss,
-            "water_loss": water_loss,
-            "water_gain": water_gain,
-            "bare_ground_changes": bare_change,
-            "changed": changed_union,
-            "uncertain": valid & uncertain_mask.astype(bool),
-        },
-        "metrics": {
-            "total_area_km2": total_area_km2,
-            "valid_analyzed_area_km2": valid_analyzed_area_km2,
-            "changed_area_km2": changed_area_km2,
-            "vegetation_loss_km2": round(int(veg_loss.sum()) * pixel_area_km2, 4),
-            "vegetation_gain_km2": round(int(veg_gain.sum()) * pixel_area_km2, 4),
-            "urban_expansion_km2": round(int(urban_exp.sum()) * pixel_area_km2, 4),
-            "agricultural_loss_km2": round(int(agri_loss.sum()) * pixel_area_km2, 4),
-            "water_loss_km2": round(int(water_loss.sum()) * pixel_area_km2, 4),
-            "water_gain_km2": round(int(water_gain.sum()) * pixel_area_km2, 4),
-            "bare_ground_changes_km2": round(int(bare_change.sum()) * pixel_area_km2, 4),
-            "uncertain_area_km2": round(int((valid & uncertain_mask).sum()) * pixel_area_km2, 4),
-            "valid_coverage_pct": valid_coverage_pct,
-        },
-        "land_cover_distribution": {
-            "before": before_dist,
-            "after": after_dist,
-        },
-        "transformation_matrix": transformation_matrix,
-    }
+def _polygon_mask(geometry: dict[str, Any], bounds: dict[str, float], size: int) -> np.ndarray:
+    ring = geometry["coordinates"][0]
+    west, south, east, north = bounds["west"], bounds["south"], bounds["east"], bounds["north"]
+    lon_span = max(east - west, 1e-9)
+    lat_span = max(north - south, 1e-9)
+    poly_px = [
+        (
+            (float(p[0]) - west) / lon_span * (size - 1),
+            (north - float(p[1])) / lat_span * (size - 1),
+        )
+        for p in ring
+    ]
+    mask_img = Image.new("L", (size, size), 0)
+    ImageDraw.Draw(mask_img).polygon(poly_px, fill=1)
+    return np.array(mask_img, dtype=bool)
 
 
 def _seed_from_request(req: AnalyzeRequest) -> int:
-    key = f"{req.location}|{req.latitude:.4f}|{req.longitude:.4f}|{req.start_year}|{req.end_year}|{req.radius_km:.2f}"
-    digest = hashlib.sha256(key.encode("utf-8")).hexdigest()
-    return int(digest[:8], 16)
+    key = f"{req.location}|{req.latitude:.4f}|{req.longitude:.4f}|{req.start_year}|{req.end_year}|{req.radius_km}"
+    return int(hashlib.sha256(key.encode("utf-8")).hexdigest()[:8], 16)
 
 
-def _build_valid_mask(req: AnalyzeRequest, bounds: dict[str, float], size: int, rng: np.random.Generator) -> np.ndarray:
-    if req.geometry and req.geometry.get("coordinates"):
-        ring = req.geometry["coordinates"][0]
-        west, south, east, north = bounds["west"], bounds["south"], bounds["east"], bounds["north"]
-        lon_span = max(east - west, 1e-9)
-        lat_span = max(north - south, 1e-9)
-        poly_px = [
-            (
-                (float(p[0]) - west) / lon_span * (size - 1),
-                (north - float(p[1])) / lat_span * (size - 1),
-            )
-            for p in ring
-        ]
-        mask_img = Image.new("L", (size, size), 0)
-        ImageDraw.Draw(mask_img).polygon(poly_px, fill=1)
-        valid = np.array(mask_img, dtype=bool)
-    else:
-        yy, xx = np.ogrid[:size, :size]
-        center = (size - 1) / 2.0
-        radius_px = size * 0.48
-        valid = ((xx - center) ** 2 + (yy - center) ** 2) <= (radius_px ** 2)
-
-    # Simulate minor cloud/shadow occlusion (~3% of pixels)
-    cloud_noise = rng.random((size, size))
-    yy, xx = np.meshgrid(np.linspace(0, 1, size), np.linspace(0, 1, size), indexing="ij")
-    cloud_patch = ((xx - 0.78) ** 2 + (yy - 0.22) ** 2) < 0.008
-    valid = valid & ~cloud_patch & (cloud_noise > 0.015)
-    return valid
-
-
-def _generate_land_cover(req: AnalyzeRequest, size: int, rng: np.random.Generator) -> tuple[np.ndarray, np.ndarray]:
+def _simulate_arrays(req: AnalyzeRequest, bounds: dict[str, float], size: int) -> dict[str, Any]:
+    rng = np.random.default_rng(_seed_from_request(req))
     yy, xx = np.meshgrid(np.linspace(0.0, 1.0, size), np.linspace(0.0, 1.0, size), indexing="ij")
 
-    # Smooth spatial fields for realistic clusters
+    if req.geometry and req.geometry.get("coordinates"):
+        valid = _polygon_mask(req.geometry, bounds, size)
+    else:
+        center = (size - 1) / 2.0
+        radius_px = size * 0.48
+        valid = (((np.arange(size)[:, None] - center) ** 2 + (np.arange(size)[None, :] - center) ** 2) <= radius_px**2)
+
+    cloud_patch = ((xx - 0.78) ** 2 + (yy - 0.22) ** 2) < 0.008
+    valid = valid & ~cloud_patch & (rng.random((size, size)) > 0.015)
+
     field_a = np.sin(xx * 5.2 + rng.uniform(0, 2)) * np.cos(yy * 4.7 + rng.uniform(0, 2))
     field_b = np.sin((xx + yy) * 6.5) + 0.35 * rng.normal(0.0, 1.0, (size, size))
 
-    before = np.full((size, size), VEGETATION, dtype=np.uint8)
-    before[field_a < -0.25] = AGRICULTURE
-    before[(xx > 0.62) & (yy > 0.55) & (field_b > -0.2)] = URBAN
-    before[((xx - 0.24) ** 2 + (yy - 0.72) ** 2) < 0.028] = WATER
-    before[(field_b > 0.95) & (before != WATER)] = BARE_GROUND
+    before = np.full((size, size), 1, dtype=np.uint8)  # trees
+    before[field_a < -0.25] = 4  # crops
+    before[(field_a >= -0.25) & (field_a < -0.05)] = 2  # grass
+    before[(xx > 0.62) & (yy > 0.55) & (field_b > -0.2)] = 6  # built
+    before[((xx - 0.24) ** 2 + (yy - 0.72) ** 2) < 0.028] = 0  # water
+    before[(field_b > 0.95) & (before != 0)] = 7  # bare
 
     after = before.copy()
     year_factor = min(1.0, max(0.15, (req.end_year - req.start_year) / 7.0))
 
-    # Urban expansion around existing urban core and a secondary node
-    urban_growth_zone = (((xx - 0.68) ** 2 + (yy - 0.58) ** 2) < (0.04 + 0.05 * year_factor)) | (
-        ((xx - 0.35) ** 2 + (yy - 0.32) ** 2) < (0.015 + 0.025 * year_factor)
+    urban_growth = (
+        (((xx - 0.68) ** 2 + (yy - 0.58) ** 2) < (0.04 + 0.05 * year_factor))
+        | (((xx - 0.35) ** 2 + (yy - 0.32) ** 2) < (0.015 + 0.025 * year_factor))
     )
-    after[urban_growth_zone & ((before == VEGETATION) | (before == AGRICULTURE))] = URBAN
+    after[urban_growth & np.isin(before, [1, 2, 4, 5])] = 6
 
-    # Vegetation loss to bare ground / agriculture
     veg_clear = ((xx - 0.5) ** 2 + (yy - 0.22) ** 2) < (0.018 * year_factor + 0.006)
-    after[veg_clear & (before == VEGETATION)] = BARE_GROUND
+    after[veg_clear & np.isin(before, [1, 2])] = 7
 
-    # Modest vegetation gain in northern/western riparian patch
     veg_regrow = ((xx - 0.18) ** 2 + (yy - 0.28) ** 2) < (0.012 * year_factor + 0.005)
-    after[veg_regrow & (before == BARE_GROUND)] = VEGETATION
-    after[veg_regrow & (before == AGRICULTURE)] = VEGETATION
+    after[veg_regrow & np.isin(before, [7, 4])] = 1
 
-    # Water shrinkage at lake edge and small seasonal water gain
-    water_shrink = (((xx - 0.24) ** 2 + (yy - 0.72) ** 2) >= 0.017) & (before == WATER)
-    after[water_shrink] = BARE_GROUND
+    water_shrink = (((xx - 0.24) ** 2 + (yy - 0.72) ** 2) >= 0.017) & (before == 0)
+    after[water_shrink] = 7
 
-    water_expand = (((xx - 0.20) ** 2 + (yy - 0.80) ** 2) < 0.004) & (before != WATER)
-    after[water_expand] = WATER
+    water_expand = (((xx - 0.20) ** 2 + (yy - 0.80) ** 2) < 0.004) & (before != 0)
+    after[water_expand] = 0
 
-    return before, after
+    # Synthetic spectral bands consistent with classes
+    # [B2, B3, B4, B8, B11, B12]
+    band_profiles = {
+        0: (0.06, 0.11, 0.05, 0.03, 0.02, 0.02),  # water
+        1: (0.03, 0.06, 0.04, 0.36, 0.16, 0.08),  # trees
+        2: (0.05, 0.09, 0.07, 0.28, 0.21, 0.12),  # grass
+        3: (0.04, 0.08, 0.06, 0.24, 0.14, 0.08),  # flooded_veg
+        4: (0.05, 0.09, 0.08, 0.30, 0.22, 0.13),  # crops
+        5: (0.06, 0.09, 0.09, 0.24, 0.25, 0.16),  # shrub
+        6: (0.14, 0.16, 0.18, 0.22, 0.31, 0.26),  # built
+        7: (0.15, 0.18, 0.22, 0.26, 0.34, 0.28),  # bare
+        8: (0.60, 0.62, 0.62, 0.58, 0.15, 0.10),  # snow
+    }
+
+    def _synth_bands(cls_arr: np.ndarray) -> dict[str, np.ndarray]:
+        names = ["B2", "B3", "B4", "B8", "B11", "B12"]
+        bands = {n: np.zeros((size, size), dtype=np.float32) for n in names}
+        for cid, prof in band_profiles.items():
+            m = cls_arr == cid
+            if not m.any():
+                continue
+            for idx, n in enumerate(names):
+                bands[n][m] = prof[idx]
+        for n in names:
+            bands[n] = np.clip(bands[n] + rng.normal(0.0, 0.012, (size, size)).astype(np.float32), 0.001, 1.0)
+            bands[n][~valid] = np.nan
+        return bands
+
+    top_prob_b = np.clip(0.72 + rng.normal(0.0, 0.10, (size, size)).astype(np.float32), 0.25, 0.99)
+    top_prob_a = np.clip(0.72 + rng.normal(0.0, 0.10, (size, size)).astype(np.float32), 0.25, 0.99)
+    obs_b = np.where(valid, rng.integers(3, 12, (size, size)), 0).astype(np.float32)
+    obs_a = np.where(valid, rng.integers(3, 12, (size, size)), 0).astype(np.float32)
+
+    mean_lat = (bounds["south"] + bounds["north"]) / 2.0
+    h_km = (bounds["north"] - bounds["south"]) * 111.32
+    w_km = (bounds["east"] - bounds["west"]) * 111.32 * max(math.cos(math.radians(mean_lat)), 1e-6)
+    pixel_area_km2 = max(h_km * w_km, 1e-4) / float(size * size)
+
+    return {
+        "source": "Synthetic Simulation Engine (non-satellite demonstration data)",
+        "crs": "EPSG:4326",
+        "bounds": bounds,
+        "pixel_area_km2": pixel_area_km2,
+        "resolution_approx_m": round(math.sqrt(pixel_area_km2) * 1000.0, 2),
+        "before": {
+            "year": req.start_year,
+            "start_date": f"{req.start_year}-{req.start_month:02d}-01",
+            "end_date_exclusive": f"{req.start_year}-{req.end_month:02d}-01",
+            "s2_scene_count": 0,
+            "dw_scene_count": 0,
+            "bands": _synth_bands(before),
+            "s2_obs": obs_b,
+            "dw_obs": obs_b,
+            "top_prob": top_prob_b,
+            "cls": before,
+            "valid": valid,
+        },
+        "after": {
+            "year": req.end_year,
+            "start_date": f"{req.end_year}-{req.start_month:02d}-01",
+            "end_date_exclusive": f"{req.end_year}-{req.end_month:02d}-01",
+            "s2_scene_count": 0,
+            "dw_scene_count": 0,
+            "bands": _synth_bands(after),
+            "s2_obs": obs_a,
+            "dw_obs": obs_a,
+            "top_prob": top_prob_a,
+            "cls": after,
+            "valid": valid,
+        },
+        "alignment": {
+            "crs_matched": True,
+            "dimensions_matched": True,
+            "bounds_matched": True,
+            "affine_origin": [bounds["west"], bounds["north"]],
+            "width": size,
+            "height": size,
+            "note": "Synthetic arrays generated directly on an identical EPSG:4326 pixel grid.",
+        },
+    }
 
 
-def _render_satellite_rgb(cls_grid: np.ndarray, valid_mask: np.ndarray, rng: np.random.Generator) -> Image.Image:
-    h, w = cls_grid.shape
-    rgb = np.zeros((h, w, 3), dtype=np.uint8)
-    for cls_id, color in CLASS_COLORS.items():
-        mask = cls_grid == cls_id
-        rgb[mask] = color
-
-    # Add subtle natural texture noise
-    texture = rng.integers(-14, 15, size=(h, w, 3), dtype=np.int16)
-    rgb = np.clip(rgb.astype(np.int16) + texture, 0, 255).astype(np.uint8)
-    # Darken/mask invalid pixels softly
-    rgb[~valid_mask] = (24, 28, 36)
+def _render_rgb_from_bands(bands: dict[str, np.ndarray], valid_mask: np.ndarray) -> Image.Image:
+    r = np.nan_to_num(bands["B4"], nan=0.0)
+    g = np.nan_to_num(bands["B3"], nan=0.0)
+    b = np.nan_to_num(bands["B2"], nan=0.0)
+    rgb = np.stack([r, g, b], axis=-1)
+    # Contrast stretch for Sentinel-2 surface reflectance
+    rgb = np.clip((rgb / 0.30) * 255.0, 0, 255).astype(np.uint8)
+    rgb[~valid_mask] = (18, 22, 30)
     return Image.fromarray(rgb, mode="RGB")
 
 
-def _render_transparent_overlay(mask: np.ndarray, rgba_color: tuple[int, int, int, int]) -> Image.Image:
-    h, w = mask.shape
-    rgba = np.zeros((h, w, 4), dtype=np.uint8)
-    rgba[mask] = rgba_color
-    return Image.fromarray(rgba, mode="RGBA")
-
-
-def _compute_spectral_indices(cls_grid: np.ndarray, rng: np.random.Generator) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    h, w = cls_grid.shape
-    ndvi = np.zeros((h, w), dtype=np.float32)
-    ndwi = np.zeros((h, w), dtype=np.float32)
-    ndbi = np.zeros((h, w), dtype=np.float32)
-
-    profiles = {
-        VEGETATION: (0.72, -0.35, -0.28),
-        URBAN: (0.12, -0.22, 0.34),
-        AGRICULTURE: (0.48, -0.18, -0.08),
-        WATER: (-0.28, 0.62, -0.40),
-        BARE_GROUND: (0.14, -0.12, 0.18),
-    }
-    for cls_id, (v, wi, bi) in profiles.items():
-        m = cls_grid == cls_id
-        ndvi[m] = v
-        ndwi[m] = wi
-        ndbi[m] = bi
-
-    ndvi = np.clip(ndvi + rng.normal(0.0, 0.03, (h, w)).astype(np.float32), -1.0, 1.0)
-    ndwi = np.clip(ndwi + rng.normal(0.0, 0.03, (h, w)).astype(np.float32), -1.0, 1.0)
-    ndbi = np.clip(ndbi + rng.normal(0.0, 0.03, (h, w)).astype(np.float32), -1.0, 1.0)
-    return ndvi, ndwi, ndbi
-
-
-def _compute_hotspots(
+def _compute_hotspots_5x5(
     masks: dict[str, np.ndarray],
+    valid_mask: np.ndarray,
     bounds: dict[str, float],
     pixel_area_km2: float,
     size: int,
 ) -> list[dict[str, Any]]:
-    tile_div = 4
+    tile_div = 5
     step = size // tile_div
     west, south, east, north = bounds["west"], bounds["south"], bounds["east"], bounds["north"]
     lon_step = (east - west) / tile_div
@@ -313,57 +323,114 @@ def _compute_hotspots(
     categories = [
         "urban_expansion",
         "vegetation_loss",
+        "tree_loss",
         "agricultural_loss",
         "water_loss",
         "water_gain",
         "vegetation_gain",
-        "bare_ground_changes",
+        "bare_change",
     ]
 
     candidates: list[dict[str, Any]] = []
     changed = masks["changed"]
     for r in range(tile_div):
         for c in range(tile_div):
-            r0, r1 = r * step, (r + 1) * step
-            c0, c1 = c * step, (c + 1) * step
+            r0 = r * step
+            r1 = (r + 1) * step if r < tile_div - 1 else size
+            c0 = c * step
+            c1 = (c + 1) * step if c < tile_div - 1 else size
+
+            tile_total = int((r1 - r0) * (c1 - c0))
+            tile_valid = int(valid_mask[r0:r1, c0:c1].sum())
             tile_changed = int(changed[r0:r1, c0:c1].sum())
-            if tile_changed == 0:
+            if tile_valid == 0 or tile_changed == 0:
                 continue
 
             cat_counts = {cat: int(masks[cat][r0:r1, c0:c1].sum()) for cat in categories}
             dominant = max(cat_counts, key=lambda k: cat_counts[k])
-
             t_west = round(west + c * lon_step, 6)
             t_east = round(west + (c + 1) * lon_step, 6)
             t_north = round(north - r * lat_step, 6)
             t_south = round(north - (r + 1) * lat_step, 6)
-            area = round(tile_changed * pixel_area_km2, 4)
+            area_km2 = round(tile_changed * pixel_area_km2, 4)
+            valid_km2 = round(tile_valid * pixel_area_km2, 4)
+            coverage_pct = round((tile_valid / tile_total) * 100.0, 2)
+            changed_pct = round((tile_changed / tile_valid) * 100.0, 2)
 
             candidates.append({
                 "center_lat": round((t_north + t_south) / 2.0, 6),
                 "center_lon": round((t_west + t_east) / 2.0, 6),
-                "bounds": {
-                    "west": t_west,
-                    "south": t_south,
-                    "east": t_east,
-                    "north": t_north,
+                "bounds": {"west": t_west, "south": t_south, "east": t_east, "north": t_north},
+                "geometry": {
+                    "type": "Polygon",
+                    "coordinates": [[
+                        [t_west, t_south],
+                        [t_east, t_south],
+                        [t_east, t_north],
+                        [t_west, t_north],
+                        [t_west, t_south],
+                    ]],
                 },
-                "changed_area_km2": area,
+                "total_area_km2": round(tile_total * pixel_area_km2, 4),
+                "valid_area_km2": valid_km2,
+                "changed_area_km2": area_km2,
+                "changed_percent": changed_pct,
                 "changed_pixels": tile_changed,
+                "coverage_pct": coverage_pct,
+                "insufficient_observation": coverage_pct < 20.0,
+                "vegetation_loss_km2": round(cat_counts["vegetation_loss"] * pixel_area_km2, 4),
+                "urban_expansion_km2": round(cat_counts["urban_expansion"] * pixel_area_km2, 4),
+                "water_loss_km2": round(cat_counts["water_loss"] * pixel_area_km2, 4),
+                "agricultural_loss_km2": round(cat_counts["agricultural_loss"] * pixel_area_km2, 4),
                 "dominant_change": dominant,
             })
 
-    candidates.sort(key=lambda item: item["changed_area_km2"], reverse=True)
+    candidates.sort(key=lambda x: x["changed_area_km2"], reverse=True)
     hotspots: list[dict[str, Any]] = []
-    for idx, item in enumerate(candidates[:5], start=1):
-        severity = "high" if idx == 1 else ("medium" if idx <= 3 else "low")
+    for idx, item in enumerate(candidates[:8], start=1):
+        priority = "high" if idx <= 2 else ("medium" if idx <= 5 else "low")
         hotspots.append({
             "rank": idx,
             "hotspot_id": f"HS-{idx:02d}",
-            "severity": severity,
+            "severity": priority,
+            "review_priority": priority,
             **item,
         })
     return hotspots
+
+
+def _build_environmental_assessment(metrics: dict[str, Any], req: AnalyzeRequest, mode: str) -> dict[str, Any]:
+    observations = [
+        f"Unique changed area: {metrics['changed_area_km2']:.4f} km^2 ({metrics['changed_area_ha']:.2f} ha) "
+        f"out of {metrics['valid_area_km2']:.4f} km^2 valid analyzed area.",
+        f"Vegetation loss: {metrics['vegetation_loss_km2']:.4f} km^2; Tree cover loss: {metrics['tree_loss_km2']:.4f} km^2.",
+        f"Urban/built-up expansion: {metrics['urban_expansion_km2']:.4f} km^2.",
+        f"Water loss: {metrics['water_loss_km2']:.4f} km^2; Water gain: {metrics['water_gain_km2']:.4f} km^2.",
+    ]
+    implications = []
+    if metrics["urban_expansion_km2"] > 0.05:
+        implications.append("Increased impervious surface may alter local runoff and surface heat retention.")
+    if metrics["vegetation_loss_km2"] > 0.05:
+        implications.append("Vegetation reduction may reduce local shading, habitat connectivity, and canopy cover.")
+    if metrics["water_loss_km2"] > 0.01:
+        implications.append("Reduced surface water extent may indicate seasonal variation, encroachment, or drying.")
+    if not implications:
+        implications.append("No major environmental pressure signals exceeded screening thresholds.")
+
+    return {
+        "mode": mode,
+        "location": req.location,
+        "observed_transformations": observations,
+        "potential_implications": implications,
+        "recommended_investigations": [
+            "Prioritize top-ranked change hotspots for high-resolution imagery or field verification.",
+            "Complete manual reference annotation to quantify actual classification precision and recall.",
+        ],
+        "disclaimer": (
+            "Satellite-derived detections indicate potential land-cover changes and do not confirm "
+            "illegal construction, exact carbon emissions, or exact biodiversity loss."
+        ),
+    }
 
 
 def write_status(analysis_dir: Path, payload: dict[str, Any]) -> None:
@@ -371,189 +438,380 @@ def write_status(analysis_dir: Path, payload: dict[str, Any]) -> None:
     (analysis_dir / "status.json").write_text(json.dumps(payload, indent=2), encoding="utf-8")
 
 
-def run_simulated_analysis(analysis_id: str, req: AnalyzeRequest) -> None:
-    """Execute simulated satellite analysis and persist all artifacts to disk."""
+def run_analysis(analysis_id: str, req: AnalyzeRequest, mode: str | None = None) -> None:
+    """Execute full analysis pipeline in the explicitly selected mode (no silent fallback)."""
+    active_mode = (mode or config.DATA_MODE).strip().lower()
     analysis_dir = DATA_DIR / analysis_id
     analysis_dir.mkdir(parents=True, exist_ok=True)
+    t_start = time.perf_counter()
 
     try:
         write_status(analysis_dir, {
             "analysis_id": analysis_id,
             "status": "processing",
-            "stage": "initializing_grid",
+            "stage": "Acquiring imagery",
             "progress": 10,
-            "mode": DATA_MODE,
+            "mode": active_mode,
         })
 
-        rng = np.random.default_rng(_seed_from_request(req))
         bounds = compute_bounds(req)
         size = GRID_SIZE
 
-        # Approximate bbox area in km^2
-        mean_lat = (bounds["south"] + bounds["north"]) / 2.0
-        height_km = (bounds["north"] - bounds["south"]) * 111.32
-        width_km = (bounds["east"] - bounds["west"]) * 111.32 * max(math.cos(math.radians(mean_lat)), 1e-6)
-        bbox_area_km2 = max(height_km * width_km, 1e-4)
-        pixel_area_km2 = bbox_area_km2 / float(size * size)
+        if active_mode == "earthengine":
+            from services.satellite_service import acquire_earthengine_pair
+
+            acquired = acquire_earthengine_pair(
+                bounds=bounds,
+                start_year=req.start_year,
+                end_year=req.end_year,
+                grid_size=size,
+                start_month=req.start_month,
+                end_month=req.end_month,
+                geometry=req.geometry,
+            )
+        elif active_mode == "simulated":
+            acquired = _simulate_arrays(req, bounds, size)
+        else:
+            raise ValueError(f"Unsupported data mode: {active_mode!r}")
 
         write_status(analysis_dir, {
             "analysis_id": analysis_id,
             "status": "processing",
-            "stage": "generating_synthetic_imagery",
+            "stage": "Computing spectral indices",
             "progress": 35,
-            "mode": DATA_MODE,
+            "mode": active_mode,
         })
 
-        valid_mask = _build_valid_mask(req, bounds, size, rng)
-        before_cls, after_cls = _generate_land_cover(req, size, rng)
-        uncertain_mask = valid_mask & (rng.random((size, size)) < 0.035)
+        b_data = acquired["before"]
+        a_data = acquired["after"]
+        before_cls = b_data["cls"]
+        after_cls = a_data["cls"]
+        common_valid = b_data["valid"] & a_data["valid"]
+        if req.geometry and req.geometry.get("coordinates"):
+            common_valid = common_valid & _polygon_mask(req.geometry, bounds, size)
 
-        before_img = _render_satellite_rgb(before_cls, valid_mask, rng)
-        after_img = _render_satellite_rgb(after_cls, valid_mask, rng)
-        before_img.save(analysis_dir / "before.png", format="PNG")
-        after_img.save(analysis_dir / "after.png", format="PNG")
+        uncertain_mask = common_valid & (
+            (b_data["top_prob"] < MIN_CLASS_PROBABILITY)
+            | (a_data["top_prob"] < MIN_CLASS_PROBABILITY)
+            | (b_data["dw_obs"] < MIN_VALID_OBSERVATIONS)
+            | (a_data["dw_obs"] < MIN_VALID_OBSERVATIONS)
+        )
+
+        # RGB previews
+        _render_rgb_from_bands(b_data["bands"], b_data["valid"]).save(analysis_dir / "before.png", format="PNG")
+        _render_rgb_from_bands(a_data["bands"], a_data["valid"]).save(analysis_dir / "after.png", format="PNG")
+
+        # Class maps
+        render_class_map_png(before_cls, common_valid).save(analysis_dir / "before_classes.png", format="PNG")
+        render_class_map_png(after_cls, common_valid).save(analysis_dir / "after_classes.png", format="PNG")
+
+        # Spectral indices
+        ndvi_b = compute_ndvi(b_data["bands"]["B8"], b_data["bands"]["B4"], common_valid)
+        ndvi_a = compute_ndvi(a_data["bands"]["B8"], a_data["bands"]["B4"], common_valid)
+        ndvi_diff = ndvi_a - ndvi_b
+
+        ndwi_b = compute_ndwi(b_data["bands"]["B3"], b_data["bands"]["B8"], common_valid)
+        ndwi_a = compute_ndwi(a_data["bands"]["B3"], a_data["bands"]["B8"], common_valid)
+
+        ndbi_b = compute_ndbi(b_data["bands"]["B11"], b_data["bands"]["B8"], common_valid)
+        ndbi_a = compute_ndbi(a_data["bands"]["B11"], a_data["bands"]["B8"], common_valid)
+
+        mndwi_b = compute_mndwi(b_data["bands"]["B3"], b_data["bands"]["B11"], common_valid)
+        mndwi_a = compute_mndwi(a_data["bands"]["B3"], a_data["bands"]["B11"], common_valid)
+
+        bsi_b = compute_bsi(
+            b_data["bands"]["B2"], b_data["bands"]["B4"], b_data["bands"]["B8"], b_data["bands"]["B11"], common_valid
+        )
+        bsi_a = compute_bsi(
+            a_data["bands"]["B2"], a_data["bands"]["B4"], a_data["bands"]["B8"], a_data["bands"]["B11"], common_valid
+        )
+
+        render_index_png(ndvi_b, common_valid, "ndvi").save(analysis_dir / "before_ndvi.png", format="PNG")
+        render_index_png(ndvi_a, common_valid, "ndvi").save(analysis_dir / "after_ndvi.png", format="PNG")
+        render_index_png(ndvi_diff, common_valid, "ndvi_diff").save(analysis_dir / "ndvi_difference.png", format="PNG")
+        render_index_png(ndwi_b, common_valid, "ndwi").save(analysis_dir / "before_ndwi.png", format="PNG")
+        render_index_png(ndwi_a, common_valid, "ndwi").save(analysis_dir / "after_ndwi.png", format="PNG")
+        render_index_png(ndbi_b, common_valid, "ndbi").save(analysis_dir / "before_ndbi.png", format="PNG")
+        render_index_png(ndbi_a, common_valid, "ndbi").save(analysis_dir / "after_ndbi.png", format="PNG")
 
         write_status(analysis_dir, {
             "analysis_id": analysis_id,
             "status": "processing",
-            "stage": "computing_change_statistics",
+            "stage": "Detecting land transformations",
             "progress": 65,
-            "mode": DATA_MODE,
+            "mode": active_mode,
         })
 
-        stats = compute_change_statistics(
+        change = compute_full_change_analysis(
             before=before_cls,
             after=after_cls,
-            valid_mask=valid_mask,
+            valid_mask=common_valid,
             uncertain_mask=uncertain_mask,
-            pixel_area_km2=pixel_area_km2,
+            pixel_area_km2=acquired["pixel_area_km2"],
+            apply_noise_filter=True,
         )
-        masks = stats["masks"]
-        metrics = stats["metrics"]
+        masks = change["masks"]
+        metrics = change["metrics"]
 
-        for layer_key, rgba in OVERLAY_COLORS.items():
-            filename = LAYER_DESCRIPTIONS[layer_key][0]
-            overlay_img = _render_transparent_overlay(masks[layer_key], rgba)
-            overlay_img.save(analysis_dir / filename, format="PNG")
-
-        ndvi_b, ndwi_b, ndbi_b = _compute_spectral_indices(before_cls, rng)
-        ndvi_a, ndwi_a, ndbi_a = _compute_spectral_indices(after_cls, rng)
+        for layer_key in (
+            "vegetation_loss",
+            "vegetation_gain",
+            "urban_expansion",
+            "water_loss",
+            "water_gain",
+            "agricultural_loss",
+            "agricultural_gain",
+            "bare_change",
+            "bare_ground_changes",
+            "tree_loss",
+            "tree_gain",
+            "changed",
+            "uncertain",
+        ):
+            fname = LAYER_DESCRIPTIONS[layer_key][0]
+            render_overlay_png(masks[layer_key], layer_key).save(analysis_dir / fname, format="PNG")
 
         np.savez_compressed(
             analysis_dir / "pixels.npz",
             before=before_cls,
             after=after_cls,
-            valid=valid_mask,
+            valid=common_valid,
             changed=masks["changed"],
             uncertain=masks["uncertain"],
+            top_prob_before=b_data["top_prob"],
+            top_prob_after=a_data["top_prob"],
+            dw_obs_before=b_data["dw_obs"],
+            dw_obs_after=a_data["dw_obs"],
             ndvi_before=ndvi_b,
             ndvi_after=ndvi_a,
             ndwi_before=ndwi_b,
             ndwi_after=ndwi_a,
             ndbi_before=ndbi_b,
             ndbi_after=ndbi_a,
+            mndwi_before=mndwi_b,
+            mndwi_after=mndwi_a,
+            bsi_before=bsi_b,
+            bsi_after=bsi_a,
         )
 
-        # Save label mapping CSV
-        with (analysis_dir / "labels.csv").open("w", newline="", encoding="utf-8") as fh:
-            writer = csv.writer(fh)
-            writer.writerow(["class_id", "class_name"])
-            for cid, cname in CLASS_NAMES.items():
-                writer.writerow([cid, cname])
+        # Stratified ~100-sample reference validation CSV
+        generate_validation_samples_csv(
+            analysis_id=analysis_id,
+            before_cls=before_cls,
+            after_cls=after_cls,
+            valid_mask=common_valid,
+            bounds=bounds,
+            target_samples=100,
+        )
 
-        # Save grid metadata
         grid_meta = {
             "analysis_id": analysis_id,
             "grid_size": size,
-            "pixel_area_km2": round(pixel_area_km2, 8),
+            "pixel_area_km2": round(acquired["pixel_area_km2"], 8),
+            "resolution_approx_m": acquired["resolution_approx_m"],
+            "crs": acquired["crs"],
             "bounds": bounds,
+            "alignment": acquired["alignment"],
         }
         (analysis_dir / "grid.json").write_text(json.dumps(grid_meta, indent=2), encoding="utf-8")
 
         write_status(analysis_dir, {
             "analysis_id": analysis_id,
             "status": "processing",
-            "stage": "detecting_hotspots",
+            "stage": "Ranking hotspots and generating insights",
             "progress": 85,
-            "mode": DATA_MODE,
+            "mode": active_mode,
         })
 
-        hotspots = _compute_hotspots(masks, bounds, pixel_area_km2, size)
-        hotspots_payload = {
-            "analysis_id": analysis_id,
-            "mode": DATA_MODE,
-            "hotspots": hotspots,
-        }
-        (analysis_dir / "hotspots.json").write_text(json.dumps(hotspots_payload, indent=2), encoding="utf-8")
+        hotspots = _compute_hotspots_5x5(masks, common_valid, bounds, acquired["pixel_area_km2"], size)
+        (analysis_dir / "hotspots.json").write_text(
+            json.dumps({"analysis_id": analysis_id, "mode": active_mode, "grid": "5x5", "hotspots": hotspots}, indent=2),
+            encoding="utf-8",
+        )
+
+        # Build layers payload with Mission 01 + Section 25 fields
+        layers_dict: dict[str, Any] = {}
+        for key, (fname, label, hex_color) in LAYER_DESCRIPTIONS.items():
+            area_val = change["area_breakdown"].get(key, {}).get("area_km2")
+            layers_dict[key] = {
+                "type": key,
+                "label": label,
+                "filename": fname,
+                "url": f"/outputs/{analysis_id}/{fname}",
+                "color": hex_color,
+                "area_km2": area_val,
+            }
 
         layers_payload = {
             "analysis_id": analysis_id,
-            "mode": DATA_MODE,
+            "mode": active_mode,
             "bounds": bounds,
             "bbox": [bounds["west"], bounds["south"], bounds["east"], bounds["north"]],
-            "layers": {
-                key: {
-                    "label": desc,
-                    "filename": fname,
-                    "url": f"/outputs/{analysis_id}/{fname}",
-                }
-                for key, (fname, desc) in LAYER_DESCRIPTIONS.items()
-            },
+            "maplibre_coordinates": [
+                [bounds["west"], bounds["north"]],
+                [bounds["east"], bounds["north"]],
+                [bounds["east"], bounds["south"]],
+                [bounds["west"], bounds["south"]],
+            ],
+            "layers": layers_dict,
         }
         (analysis_dir / "layers.json").write_text(json.dumps(layers_payload, indent=2), encoding="utf-8")
 
+        spectral_summary = {
+            "ndvi": {
+                "before": summarize_index(ndvi_b, common_valid),
+                "after": summarize_index(ndvi_a, common_valid),
+                "difference": summarize_index(ndvi_diff, common_valid),
+            },
+            "ndwi": {
+                "before": summarize_index(ndwi_b, common_valid),
+                "after": summarize_index(ndwi_a, common_valid),
+            },
+            "ndbi": {
+                "before": summarize_index(ndbi_b, common_valid),
+                "after": summarize_index(ndbi_a, common_valid),
+            },
+            "mndwi": {
+                "before": summarize_index(mndwi_b, common_valid),
+                "after": summarize_index(mndwi_a, common_valid),
+            },
+            "bsi": {
+                "before": summarize_index(bsi_b, common_valid),
+                "after": summarize_index(bsi_a, common_valid),
+            },
+        }
+
+        limitations = [
+            "Dynamic World V1 is a pretrained external model, not independently labelled ground-truth reference data.",
+            "Model class probabilities are not measured classification accuracy; complete manual validation via labels.csv.",
+            "Resampling 20m SWIR bands (B11/B12) onto the output grid does not create new 10m spatial detail.",
+        ]
+        if active_mode == "simulated":
+            limitations.insert(0, "Simulated mode uses synthetic pixel grids rather than live satellite scenes.")
+            limitations.insert(1, "Do not interpret simulated outputs as real-world geographical evidence.")
+
+        duration_s = round(time.perf_counter() - t_start, 3)
+        metadata = {
+            "analysis_id": analysis_id,
+            "mode": active_mode,
+            "pipeline_version": PIPELINE_VERSION,
+            "source": acquired["source"],
+            "crs": acquired["crs"],
+            "bounds": bounds,
+            "resolution_approx_m": acquired["resolution_approx_m"],
+            "width": size,
+            "height": size,
+            "before_period": {
+                "start_date": b_data["start_date"],
+                "end_date_exclusive": b_data["end_date_exclusive"],
+                "s2_scene_count": b_data["s2_scene_count"],
+                "dw_scene_count": b_data["dw_scene_count"],
+            },
+            "after_period": {
+                "start_date": a_data["start_date"],
+                "end_date_exclusive": a_data["end_date_exclusive"],
+                "s2_scene_count": a_data["s2_scene_count"],
+                "dw_scene_count": a_data["dw_scene_count"],
+            },
+            "thresholds": {
+                "min_class_probability": MIN_CLASS_PROBABILITY,
+                "min_valid_observations": MIN_VALID_OBSERVATIONS,
+            },
+            "alignment": acquired["alignment"],
+            "invariants": change["invariants"],
+            "processing_duration_seconds": duration_s,
+            "created_at": datetime.now(timezone.utc).isoformat(),
+        }
+        (analysis_dir / "metadata.json").write_text(json.dumps(metadata, indent=2), encoding="utf-8")
+
+        env_assessment = _build_environmental_assessment(metrics, req, active_mode)
         summary = (
-            f"Simulated analysis for {req.location} ({req.start_year}-{req.end_year}) "
-            f"detected {metrics['changed_area_km2']:.4f} km^2 of total land transformation "
-            f"across {metrics['valid_analyzed_area_km2']:.4f} km^2 of valid analyzed area. "
+            f"{'Simulated' if active_mode == 'simulated' else 'Satellite (Earth Engine)'} analysis for "
+            f"{req.location} ({req.start_year}-{req.end_year}) detected {metrics['changed_area_km2']:.4f} km^2 "
+            f"of unique land transformation across {metrics['valid_area_km2']:.4f} km^2 of valid analyzed area. "
             f"Primary drivers include {metrics['urban_expansion_km2']:.4f} km^2 of urban expansion "
             f"and {metrics['vegetation_loss_km2']:.4f} km^2 of vegetation loss."
         )
 
+        # Preserve Mission 01 keys AND include Section 25 frontend compatibility keys
         results_payload = {
             "analysis_id": analysis_id,
+            "status": "completed",
+            "mode": active_mode,
+            "source": acquired["source"],
             "location": req.location,
             "latitude": req.latitude,
             "longitude": req.longitude,
             "start_year": req.start_year,
             "end_year": req.end_year,
             "radius_km": req.radius_km,
-            "mode": DATA_MODE,
             "generated_at": datetime.now(timezone.utc).isoformat(),
+            "processing_duration_seconds": duration_s,
+            "validation_status": "pending",
+            # Top-level Section 25 compatibility fields
+            "total_area_km2": metrics["total_area_km2"],
+            "valid_area_km2": metrics["valid_area_km2"],
+            "changed_area_km2": metrics["changed_area_km2"],
+            "vegetation_loss_km2": metrics["vegetation_loss_km2"],
+            "vegetation_gain_km2": metrics["vegetation_gain_km2"],
+            "urban_expansion_km2": metrics["urban_expansion_km2"],
+            "water_loss_km2": metrics["water_loss_km2"],
+            "water_gain_km2": metrics["water_gain_km2"],
+            "agricultural_loss_km2": metrics["agricultural_loss_km2"],
+            "valid_percent": metrics["valid_coverage_pct"],
+            "land_cover_before": change["land_cover_distribution"]["before"],
+            "land_cover_after": change["land_cover_distribution"]["after"],
+            "transition_matrix_km2": change["transformation_matrix"],
+            "limitations": limitations,
+            # Structured Mission 01 + expanded scientific fields
             "metrics": metrics,
-            "land_cover_distribution": stats["land_cover_distribution"],
-            "transformation_matrix": stats["transformation_matrix"],
+            "area_breakdown": change["area_breakdown"],
+            "land_cover_distribution": change["land_cover_distribution"],
+            "net_change": change["net_change"],
+            "specific_transitions_km2": change["specific_transitions_km2"],
+            "transformation_matrix": change["transformation_matrix"],
+            "transition_matrix_ha": change["transition_matrix_ha"],
+            "transition_matrix_pixels": change["transition_matrix_pixels"],
+            "transition_matrix_pct": change["transition_matrix_pct"],
+            "spectral_summary": spectral_summary,
+            "invariants": change["invariants"],
+            "environmental_assessment": env_assessment,
             "summary": summary,
-            "dataset_limitations": [
-                "Simulated mode uses synthetic pixel grids rather than live satellite scenes.",
-                "Do not interpret simulated outputs as real-world geographical evidence.",
-                "Cloud/shadow exclusion and uncertainty masks are synthetically generated.",
-            ],
+            "dataset_limitations": limitations,
         }
         (analysis_dir / "results.json").write_text(json.dumps(results_payload, indent=2), encoding="utf-8")
+
+        cache_key = compute_cache_key(req, active_mode)
+        _store_cache_mapping(cache_key, analysis_id, active_mode)
 
         write_status(analysis_dir, {
             "analysis_id": analysis_id,
             "status": "completed",
-            "stage": "completed",
+            "stage": "Completed",
             "progress": 100,
-            "mode": DATA_MODE,
+            "mode": active_mode,
         })
     except Exception as exc:
         write_status(analysis_dir, {
             "analysis_id": analysis_id,
             "status": "failed",
-            "stage": "error",
+            "stage": "Failed",
             "progress": 100,
-            "mode": DATA_MODE,
+            "mode": active_mode,
             "error": str(exc),
         })
 
 
+def run_simulated_analysis(analysis_id: str, req: AnalyzeRequest) -> None:
+    """Compatibility helper for Mission 01 callers."""
+    run_analysis(analysis_id, req, mode="simulated")
+
+
 def inspect_pixel(analysis_id: str, lat: float, lon: float) -> dict[str, Any]:
-    """Return pixel-level land cover and spectral indices for (lat, lon)."""
+    """Return explainable pixel-level land cover, probabilities, spectral indices, and evidence."""
     analysis_dir = DATA_DIR / analysis_id
     grid_meta = json.loads((analysis_dir / "grid.json").read_text(encoding="utf-8"))
+    results = json.loads((analysis_dir / "results.json").read_text(encoding="utf-8"))
     bounds = grid_meta["bounds"]
     size = int(grid_meta["grid_size"])
 
@@ -567,22 +825,50 @@ def inspect_pixel(analysis_id: str, lat: float, lon: float) -> dict[str, Any]:
     col = min(size - 1, max(0, int((lon - west) / max(east - west, 1e-9) * size)))
     row = min(size - 1, max(0, int((north - lat) / max(north - south, 1e-9) * size)))
 
+    def _safe_f(val: Any) -> Optional[float]:
+        f = float(val)
+        return round(f, 4) if math.isfinite(f) else None
+
     with np.load(analysis_dir / "pixels.npz") as data:
         before_cls = int(data["before"][row, col])
         after_cls = int(data["after"][row, col])
         is_valid = bool(data["valid"][row, col])
         is_changed = bool(data["changed"][row, col])
         is_uncertain = bool(data["uncertain"][row, col])
-        ndvi_b = round(float(data["ndvi_before"][row, col]), 4)
-        ndvi_a = round(float(data["ndvi_after"][row, col]), 4)
-        ndwi_b = round(float(data["ndwi_before"][row, col]), 4)
-        ndwi_a = round(float(data["ndwi_after"][row, col]), 4)
-        ndbi_b = round(float(data["ndbi_before"][row, col]), 4)
-        ndbi_a = round(float(data["ndbi_after"][row, col]), 4)
+        tp_b = _safe_f(data["top_prob_before"][row, col]) if "top_prob_before" in data else None
+        tp_a = _safe_f(data["top_prob_after"][row, col]) if "top_prob_after" in data else None
+        obs_b = int(data["dw_obs_before"][row, col]) if "dw_obs_before" in data else None
+        obs_a = int(data["dw_obs_after"][row, col]) if "dw_obs_after" in data else None
+        ndvi_b = _safe_f(data["ndvi_before"][row, col])
+        ndvi_a = _safe_f(data["ndvi_after"][row, col])
+        ndwi_b = _safe_f(data["ndwi_before"][row, col])
+        ndwi_a = _safe_f(data["ndwi_after"][row, col])
+        ndbi_b = _safe_f(data["ndbi_before"][row, col])
+        ndbi_a = _safe_f(data["ndbi_after"][row, col])
+
+    ndvi_diff = round(ndvi_a - ndvi_b, 4) if (ndvi_a is not None and ndvi_b is not None) else None
+    ndwi_diff = round(ndwi_a - ndwi_b, 4) if (ndwi_a is not None and ndwi_b is not None) else None
+    ndbi_diff = round(ndbi_a - ndbi_b, 4) if (ndbi_a is not None and ndbi_b is not None) else None
+
+    evidence, explanation = assess_pixel_evidence(
+        before_cls=before_cls,
+        after_cls=after_cls,
+        valid=is_valid,
+        uncertain=is_uncertain,
+        ndvi_diff=ndvi_diff,
+        ndwi_diff=ndwi_diff,
+        ndbi_diff=ndbi_diff,
+        top_prob_before=tp_b,
+        top_prob_after=tp_a,
+    )
+
+    b_name = DW_CLASSES.get(before_cls, "unknown")
+    a_name = DW_CLASSES.get(after_cls, "unknown")
+    transformation = "unchanged" if before_cls == after_cls else f"{b_name}_to_{a_name}"
 
     return {
         "analysis_id": analysis_id,
-        "mode": DATA_MODE,
+        "mode": results["mode"],
         "latitude": lat,
         "longitude": lon,
         "row": row,
@@ -590,74 +876,109 @@ def inspect_pixel(analysis_id: str, lat: float, lon: float) -> dict[str, Any]:
         "valid": is_valid,
         "changed": is_changed,
         "uncertain": is_uncertain,
-        "before_class": CLASS_NAMES.get(before_cls, "unknown"),
-        "after_class": CLASS_NAMES.get(after_cls, "unknown"),
+        "before_class": b_name,
+        "after_class": a_name,
+        "transformation_category": transformation,
+        "class_probabilities": {"before_top_prob": tp_b, "after_top_prob": tp_a},
+        "observation_counts": {"before_dw_obs": obs_b, "after_dw_obs": obs_a},
         "spectral_indices": {
             "ndvi_before": ndvi_b,
             "ndvi_after": ndvi_a,
+            "ndvi_difference": ndvi_diff,
             "ndwi_before": ndwi_b,
             "ndwi_after": ndwi_a,
             "ndbi_before": ndbi_b,
             "ndbi_after": ndbi_a,
         },
+        "evidence_assessment": evidence,
+        "explanation": explanation,
+        "data_quality": "sufficient" if (is_valid and not is_uncertain) else "limited",
     }
 
 
-def generate_local_chat_reply(analysis_id: str, message: str) -> dict[str, Any]:
-    """Answer user questions deterministically from saved analysis statistics."""
+def analyze_boundary_intersection(analysis_id: str, name: str, geometry: dict[str, Any]) -> dict[str, Any]:
+    """Compute intersection between a user GeoJSON polygon and detected transformations."""
     analysis_dir = DATA_DIR / analysis_id
+    grid_meta = json.loads((analysis_dir / "grid.json").read_text(encoding="utf-8"))
     results = json.loads((analysis_dir / "results.json").read_text(encoding="utf-8"))
-    hotspots_data = json.loads((analysis_dir / "hotspots.json").read_text(encoding="utf-8"))
-    m = results["metrics"]
-    q = message.lower()
+    bounds = grid_meta["bounds"]
+    size = int(grid_meta["grid_size"])
+    px_area = float(grid_meta["pixel_area_km2"])
 
-    if "vegetation" in q or "forest" in q or "green" in q or "tree" in q:
-        answer = (
-            f"In {results['location']} ({results['start_year']}-{results['end_year']}), "
-            f"vegetation loss was {m['vegetation_loss_km2']:.4f} km^2 and "
-            f"vegetation gain was {m['vegetation_gain_km2']:.4f} km^2 "
-            f"(simulated mode)."
-        )
-    elif "urban" in q or "city" in q or "built" in q or "building" in q:
-        answer = (
-            f"Urban expansion in {results['location']} ({results['start_year']}-{results['end_year']}) "
-            f"covered {m['urban_expansion_km2']:.4f} km^2 out of {m['changed_area_km2']:.4f} km^2 "
-            f"of total changed area (simulated mode)."
-        )
-    elif "water" in q or "lake" in q or "river" in q:
-        answer = (
-            f"Water loss was {m['water_loss_km2']:.4f} km^2 and water gain was "
-            f"{m['water_gain_km2']:.4f} km^2 in {results['location']} (simulated mode)."
-        )
-    elif "agri" in q or "farm" in q or "crop" in q:
-        answer = (
-            f"Agricultural loss in {results['location']} ({results['start_year']}-{results['end_year']}) "
-            f"was {m['agricultural_loss_km2']:.4f} km^2 (simulated mode)."
-        )
-    elif "hotspot" in q or "where" in q or "cluster" in q:
-        hs = hotspots_data.get("hotspots", [])
-        if hs:
-            top = hs[0]
-            answer = (
-                f"Top change hotspot {top['hotspot_id']} is centered at "
-                f"({top['center_lat']}, {top['center_lon']}) with {top['changed_area_km2']:.4f} km^2 "
-                f"changed, driven primarily by {top['dominant_change']} (simulated mode)."
-            )
-        else:
-            answer = "No significant change hotspots were detected in this analysis."
-    else:
-        answer = results["summary"]
+    poly_mask = _polygon_mask(geometry, bounds, size)
+    with np.load(analysis_dir / "pixels.npz") as data:
+        before = data["before"]
+        after = data["after"]
+        valid = data["valid"].astype(bool)
+        changed = data["changed"].astype(bool)
+
+    overlap = poly_mask & valid
+    overlap_changed = overlap & changed
+    veg_loss = overlap & np.isin(before, [1, 2, 3, 5]) & ~np.isin(after, [1, 2, 3, 5])
+    urban_exp = overlap & (before != 6) & (after == 6)
+    water_loss = overlap & (before == 0) & (after != 0)
 
     return {
         "analysis_id": analysis_id,
-        "mode": DATA_MODE,
-        "answer": answer,
-        "referenced_metrics": {
-            "total_area_km2": m["total_area_km2"],
-            "valid_analyzed_area_km2": m["valid_analyzed_area_km2"],
-            "changed_area_km2": m["changed_area_km2"],
-            "vegetation_loss_km2": m["vegetation_loss_km2"],
-            "urban_expansion_km2": m["urban_expansion_km2"],
-        },
+        "boundary_name": name,
+        "mode": results["mode"],
+        "overlap_area_km2": round(int(overlap.sum()) * px_area, 4),
+        "changed_area_km2": round(int(overlap_changed.sum()) * px_area, 4),
+        "vegetation_loss_km2": round(int(veg_loss.sum()) * px_area, 4),
+        "urban_expansion_km2": round(int(urban_exp.sum()) * px_area, 4),
+        "water_loss_km2": round(int(water_loss.sum()) * px_area, 4),
+        "interpretation": (
+            "Results represent potential boundary changes requiring field verification. "
+            "Satellite imagery alone cannot confirm whether construction is illegal."
+        ),
     }
 
+
+def export_metrics_csv(analysis_id: str) -> str:
+    results = json.loads((DATA_DIR / analysis_id / "results.json").read_text(encoding="utf-8"))
+    buf = io.StringIO()
+    writer = csv.writer(buf)
+    writer.writerow(["metric", "value", "analysis_id", "mode", "location", "start_year", "end_year"])
+    for k, v in results["metrics"].items():
+        writer.writerow([k, v, analysis_id, results["mode"], results["location"], results["start_year"], results["end_year"]])
+    return buf.getvalue()
+
+
+def generate_local_chat_reply(analysis_id: str, message: str) -> dict[str, Any]:
+    """Compatibility wrapper calling ai_service.answer_question."""
+    from services.ai_service import answer_question
+
+    return answer_question(analysis_id, message)
+
+
+def list_analysis_history() -> list[dict[str, Any]]:
+    """List saved analyses on disk, newest first."""
+    items: list[dict[str, Any]] = []
+    if not DATA_DIR.exists():
+        return items
+    for child in DATA_DIR.iterdir():
+        if not child.is_dir() or child.name in {"cache", "diagnostics", "reference_labels", "reports"}:
+            continue
+        status_file = child / "status.json"
+        if not status_file.exists():
+            continue
+        try:
+            st = json.loads(status_file.read_text(encoding="utf-8"))
+            req_file = child / "request.json"
+            req_data = json.loads(req_file.read_text(encoding="utf-8")) if req_file.exists() else {}
+            res_file = child / "results.json"
+            res_data = json.loads(res_file.read_text(encoding="utf-8")) if res_file.exists() else {}
+            items.append({
+                "analysis_id": child.name,
+                "status": st.get("status"),
+                "mode": st.get("mode"),
+                "location": req_data.get("location") or res_data.get("location"),
+                "start_year": req_data.get("start_year") or res_data.get("start_year"),
+                "end_year": req_data.get("end_year") or res_data.get("end_year"),
+                "changed_area_km2": res_data.get("changed_area_km2"),
+                "generated_at": res_data.get("generated_at"),
+            })
+        except Exception:
+            continue
+    items.sort(key=lambda x: x.get("generated_at") or "", reverse=True)
+    return items

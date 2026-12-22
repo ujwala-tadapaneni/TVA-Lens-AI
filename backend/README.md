@@ -78,7 +78,19 @@ cd backend
 
 ```powershell
 cd backend
-.\venv\Scripts\python.exe -m unittest -v
+.\venv\Scripts\python.exe -m unittest discover -s . -p "test_*.py" -v
+```
+
+## Google Earth Engine Setup (Mission 02)
+
+See [EARTH_ENGINE_SETUP.md](EARTH_ENGINE_SETUP.md) for full configuration, authentication, and verification steps.
+
+Quick commands:
+
+```powershell
+cd backend
+.\venv\Scripts\python.exe scripts/authenticate_earth_engine.py
+.\venv\Scripts\python.exe scripts/verify_earth_engine.py
 ```
 
 ## Running the Live Smoke Test
