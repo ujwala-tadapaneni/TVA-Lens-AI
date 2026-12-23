@@ -5,8 +5,14 @@ import {
   INITIAL_LAYERS,
   SUGGESTED_AI_PROMPTS,
 } from "@/lib/constants";
+import {
+  createPolygonSelection,
+  createRadiusSelection,
+  sameAnalysisSelection,
+} from "@/lib/analysisSelection";
 import type {
   AnalysisResult,
+  AnalysisSelection,
   AnalysisStatus,
   ChatMessage,
   DrawToolMode,
@@ -25,6 +31,7 @@ interface TerraState {
   activeTimelineYear: number;
   radiusKm: number;
   latestAvailable: boolean;
+  analysisSelection: AnalysisSelection | null;
 
   // Drawing & AOI
   drawMode: DrawToolMode;
@@ -58,9 +65,14 @@ interface TerraState {
   setYears: (startYear: number, endYear: number) => void;
   setActiveTimelineYear: (year: number) => void;
   setRadiusKm: (radiusKm: number) => void;
+  setRadiusCenter: (latitude: number, longitude: number) => void;
   setLatestAvailable: (latestAvailable: boolean) => void;
   setDrawMode: (mode: DrawToolMode) => void;
-  setDrawnPolygon: (polygon: Feature<Polygon> | null, areaSqKm: number | null) => void;
+  setAnalysisSelection: (selection: AnalysisSelection | null) => void;
+  setDrawnPolygon: (
+    polygon: Feature<Polygon> | null,
+    areaSqKm?: number | null
+  ) => void;
   toggleLayer: (layerId: LayerKey) => void;
   setLayerOpacity: (layerId: LayerKey, opacity: number) => void;
   setAnalysisProgress: (progress: number, stage: string, status?: AnalysisStatus) => void;
@@ -93,6 +105,38 @@ function persistAnalysisId(analysisId: string | null) {
   }
 }
 
+function releaseComparisonAssets(result: AnalysisResult) {
+  if (typeof URL === "undefined") return;
+  for (const url of Object.values(result.comparisonAssets)) {
+    if (url?.startsWith("blob:")) URL.revokeObjectURL(url);
+  }
+}
+
+function selectionStateUpdate(
+  state: TerraState,
+  selection: AnalysisSelection | null
+): Partial<TerraState> {
+  if (sameAnalysisSelection(state.analysisSelection, selection)) return {};
+  releaseComparisonAssets(state.results);
+  persistAnalysisId(null);
+  return {
+    analysisSelection: selection,
+    drawnPolygon: selection?.mode === "polygon" ? selection.geometry : null,
+    drawnAreaSqKm:
+      selection?.mode === "polygon"
+        ? Number(selection.areaSqKm.toFixed(2))
+        : null,
+    analysisId: "",
+    analysisStatus: "idle",
+    progress: 0,
+    progressStage: "Ready",
+    errorMessage: null,
+    results: EMPTY_ANALYSIS_RESULT,
+    selectedHotspotId: null,
+    inspectedPixel: null,
+  };
+}
+
 const INITIAL_CHAT_MESSAGE: ChatMessage = {
   id: "welcome-msg",
   role: "assistant",
@@ -108,6 +152,7 @@ const EMPTY_ANALYSIS_RESULT: AnalysisResult = {
   startYear: 2019,
   endYear: 2026,
   radiusKm: 1,
+  analysisSelection: null,
   polygonAreaSqKm: null,
   satelliteSource: "No live analysis has been run",
   cloudCoverPct: null,
@@ -146,13 +191,14 @@ const EMPTY_ANALYSIS_RESULT: AnalysisResult = {
   },
 };
 
-export const useTerraStore = create<TerraState>((set) => ({
+export const useTerraStore = create<TerraState>((set, get) => ({
   selectedLocation: DEFAULT_LOCATION,
   startYear: 2019,
   endYear: 2026,
   activeTimelineYear: 2026,
   radiusKm: 1,
   latestAvailable: false,
+  analysisSelection: null,
 
   drawMode: "pan",
   drawnPolygon: null,
@@ -204,13 +250,52 @@ export const useTerraStore = create<TerraState>((set) => ({
 
   setActiveTimelineYear: (year) => set({ activeTimelineYear: year }),
 
-  setRadiusKm: (radiusKm) => set({ radiusKm }),
+  setRadiusKm: (radiusKm) =>
+    set((state) => {
+      const selection =
+        state.analysisSelection?.mode === "radius"
+          ? createRadiusSelection(
+              state.analysisSelection.latitude,
+              state.analysisSelection.longitude,
+              radiusKm
+            )
+          : null;
+      return {
+        radiusKm,
+        ...selectionStateUpdate(state, selection),
+      };
+    }),
+  setRadiusCenter: (latitude, longitude) =>
+    set((state) => {
+      const selection = createRadiusSelection(latitude, longitude, state.radiusKm);
+      return {
+        ...selectionStateUpdate(state, selection),
+      };
+    }),
   setLatestAvailable: (latestAvailable) => set({ latestAvailable }),
 
-  setDrawMode: (drawMode) => set({ drawMode }),
+  setDrawMode: (drawMode) =>
+    set((state) => {
+      const selectionMode = state.analysisSelection?.mode;
+      const shouldClearSelection =
+        (drawMode === "radius" && selectionMode === "polygon") ||
+        (drawMode === "polygon" && selectionMode === "radius");
+      return {
+        drawMode,
+        ...(shouldClearSelection ? selectionStateUpdate(state, null) : {}),
+      };
+    }),
 
-  setDrawnPolygon: (drawnPolygon, drawnAreaSqKm) =>
-    set({ drawnPolygon, drawnAreaSqKm }),
+  setAnalysisSelection: (selection) =>
+    set((state) => selectionStateUpdate(state, selection)),
+
+  setDrawnPolygon: (drawnPolygon) =>
+    set((state) =>
+      selectionStateUpdate(
+        state,
+        drawnPolygon ? createPolygonSelection(drawnPolygon) : null
+      )
+    ),
 
   toggleLayer: (layerId) =>
     set((state) => ({
@@ -234,6 +319,7 @@ export const useTerraStore = create<TerraState>((set) => ({
     })),
 
   beginAnalysis: () => {
+    releaseComparisonAssets(get().results);
     persistAnalysisId(null);
     set({
       analysisId: "",
@@ -253,14 +339,23 @@ export const useTerraStore = create<TerraState>((set) => ({
   },
 
   setAnalysisResults: (results) => {
+    if (get().results !== results) releaseComparisonAssets(get().results);
     persistAnalysisId(results.analysisId);
     set((state) => ({
       results,
       analysisId: results.analysisId,
-      selectedLocation: results.location,
+      analysisSelection: results.analysisSelection,
+      drawnPolygon:
+        results.analysisSelection?.mode === "polygon"
+          ? results.analysisSelection.geometry
+          : null,
+      drawnAreaSqKm:
+        results.analysisSelection?.mode === "polygon"
+          ? Number(results.analysisSelection.areaSqKm.toFixed(2))
+          : null,
       startYear: results.startYear,
       endYear: results.endYear,
-      radiusKm: results.radiusKm,
+      radiusKm: results.radiusKm ?? state.radiusKm,
       mapState: {
         ...state.mapState,
         latitude: results.location.latitude,

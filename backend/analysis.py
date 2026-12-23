@@ -7,13 +7,16 @@ import hashlib
 import io
 import json
 import math
+import os
+import tempfile
+import threading
 import time
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Optional
 
 import numpy as np
-from PIL import Image, ImageDraw
+from PIL import Image
 
 import config
 from config import (
@@ -52,6 +55,7 @@ AGRICULTURE = 4 # crops
 WATER = 0       # water
 BARE_GROUND = 7 # bare
 CLASS_NAMES = DW_CLASSES
+_STATUS_IO_LOCK = threading.RLock()
 
 
 def compute_bounds(req: AnalyzeRequest) -> dict[str, float]:
@@ -67,15 +71,26 @@ def compute_bounds(req: AnalyzeRequest) -> dict[str, float]:
             "north": round(max(lats), 6),
         }
 
-    radius = req.radius_km if req.radius_km is not None else 1.0
-    lat_deg = radius / 111.32
-    cos_lat = max(math.cos(math.radians(req.latitude)), 1e-6)
-    lon_deg = radius / (111.32 * cos_lat)
+    if req.radius_km is None:
+        raise ValueError("radius_km is required when geometry is not provided")
+    radius = req.radius_km
+    if req.latitude is None or req.longitude is None:
+        raise ValueError("latitude and longitude are required for a radius selection")
+    angular_radius = radius / 6371.0088
+    center_lat = math.radians(req.latitude)
+    south = max(-math.pi / 2.0, center_lat - angular_radius)
+    north = min(math.pi / 2.0, center_lat + angular_radius)
+    if abs(center_lat) + angular_radius >= math.pi / 2.0:
+        lon_delta = math.pi
+    else:
+        lon_delta = math.asin(
+            min(1.0, math.sin(angular_radius) / max(math.cos(center_lat), 1e-12))
+        )
     return {
-        "west": round(req.longitude - lon_deg, 6),
-        "south": round(req.latitude - lat_deg, 6),
-        "east": round(req.longitude + lon_deg, 6),
-        "north": round(req.latitude + lat_deg, 6),
+        "west": round(req.longitude - math.degrees(lon_delta), 6),
+        "south": round(math.degrees(south), 6),
+        "east": round(req.longitude + math.degrees(lon_delta), 6),
+        "north": round(math.degrees(north), 6),
     }
 
 
@@ -83,6 +98,7 @@ def compute_cache_key(req: AnalyzeRequest, mode: str) -> str:
     payload = {
         "mode": mode,
         "pipeline_version": PIPELINE_VERSION,
+        "aoi_mask_version": 2,
         "lat": round(req.latitude, 5),
         "lon": round(req.longitude, 5),
         "radius_km": req.radius_km,
@@ -112,7 +128,7 @@ def lookup_cached_analysis_id(cache_key: str, mode: str) -> Optional[str]:
             return None
         adir = DATA_DIR / aid
         if (adir / "results.json").exists() and (adir / "status.json").exists():
-            st = json.loads((adir / "status.json").read_text(encoding="utf-8"))
+            st = read_status(adir)
             if st.get("status") == "completed":
                 return str(aid)
     except Exception:
@@ -148,25 +164,155 @@ def compute_change_statistics(
     )
 
 
-def _polygon_mask(geometry: dict[str, Any], bounds: dict[str, float], size: int) -> np.ndarray:
-    ring = geometry["coordinates"][0]
+def _grid_centers(
+    bounds: dict[str, float], size: int
+) -> tuple[np.ndarray, np.ndarray]:
     west, south, east, north = bounds["west"], bounds["south"], bounds["east"], bounds["north"]
-    lon_span = max(east - west, 1e-9)
-    lat_span = max(north - south, 1e-9)
-    poly_px = [
-        (
-            (float(p[0]) - west) / lon_span * (size - 1),
-            (north - float(p[1])) / lat_span * (size - 1),
+    longitudes = west + (np.arange(size, dtype=np.float64) + 0.5) * (east - west) / size
+    latitudes = north - (np.arange(size, dtype=np.float64) + 0.5) * (north - south) / size
+    return np.meshgrid(longitudes, latitudes)
+
+
+def _ring_mask(
+    ring: list[list[float]], longitudes: np.ndarray, latitudes: np.ndarray
+) -> np.ndarray:
+    inside = np.zeros(longitudes.shape, dtype=bool)
+    boundary = np.zeros(longitudes.shape, dtype=bool)
+    for start, end in zip(ring, ring[1:]):
+        x1, y1 = float(start[0]), float(start[1])
+        x2, y2 = float(end[0]), float(end[1])
+        cross = (longitudes - x1) * (y2 - y1) - (latitudes - y1) * (x2 - x1)
+        boundary |= (
+            (np.abs(cross) <= 1e-12)
+            & (longitudes >= min(x1, x2) - 1e-12)
+            & (longitudes <= max(x1, x2) + 1e-12)
+            & (latitudes >= min(y1, y2) - 1e-12)
+            & (latitudes <= max(y1, y2) + 1e-12)
         )
-        for p in ring
-    ]
-    mask_img = Image.new("L", (size, size), 0)
-    ImageDraw.Draw(mask_img).polygon(poly_px, fill=1)
-    return np.array(mask_img, dtype=bool)
+        crosses = (y1 > latitudes) != (y2 > latitudes)
+        intersection_lon = x1 + (latitudes - y1) * (x2 - x1) / (
+            (y2 - y1) if y2 != y1 else 1e-300
+        )
+        inside ^= crosses & (longitudes < intersection_lon)
+    return inside | boundary
+
+
+def _polygon_mask(
+    geometry: dict[str, Any], bounds: dict[str, float], size: int
+) -> np.ndarray:
+    longitudes, latitudes = _grid_centers(bounds, size)
+    rings = geometry["coordinates"]
+    mask = _ring_mask(rings[0], longitudes, latitudes)
+    for hole in rings[1:]:
+        mask &= ~_ring_mask(hole, longitudes, latitudes)
+    return mask
+
+
+def _circle_mask(
+    latitude: float,
+    longitude: float,
+    radius_km: float,
+    bounds: dict[str, float],
+    size: int,
+) -> np.ndarray:
+    longitudes, latitudes = _grid_centers(bounds, size)
+    lat1 = np.radians(float(latitude))
+    lat2 = np.radians(latitudes)
+    delta_lat = lat2 - lat1
+    delta_lon = np.radians((longitudes - float(longitude) + 180.0) % 360.0 - 180.0)
+    haversine = (
+        np.sin(delta_lat / 2.0) ** 2
+        + np.cos(lat1) * np.cos(lat2) * np.sin(delta_lon / 2.0) ** 2
+    )
+    distance_km = 6371.0088 * 2.0 * np.arcsin(np.sqrt(np.clip(haversine, 0.0, 1.0)))
+    return distance_km <= radius_km
+
+
+def _selection_mask(
+    req: AnalyzeRequest, bounds: dict[str, float], size: int
+) -> np.ndarray:
+    if req.geometry is not None:
+        return _polygon_mask(req.geometry, bounds, size)
+    if req.radius_km is None:
+        raise ValueError("radius_km is required when geometry is not provided")
+    if req.latitude is None or req.longitude is None:
+        raise ValueError("latitude and longitude are required for a radius selection")
+    return _circle_mask(req.latitude, req.longitude, req.radius_km, bounds, size)
+
+
+def _circle_geometry(
+    latitude: float, longitude: float, radius_km: float, steps: int = 64
+) -> dict[str, Any]:
+    angular_distance = radius_km / 6371.0088
+    lat1 = math.radians(latitude)
+    lon1 = math.radians(longitude)
+    ring: list[list[float]] = []
+    for index in range(steps):
+        bearing = 2.0 * math.pi * index / steps
+        lat2 = math.asin(
+            math.sin(lat1) * math.cos(angular_distance)
+            + math.cos(lat1) * math.sin(angular_distance) * math.cos(bearing)
+        )
+        lon2 = lon1 + math.atan2(
+            math.sin(bearing) * math.sin(angular_distance) * math.cos(lat1),
+            math.cos(angular_distance) - math.sin(lat1) * math.sin(lat2),
+        )
+        ring.append([math.degrees(lon2), math.degrees(lat2)])
+    ring.append(ring[0])
+    return {"type": "Polygon", "coordinates": [ring]}
+
+
+def _point_in_ring(longitude: float, latitude: float, ring: list[list[float]]) -> bool:
+    inside = False
+    for start, end in zip(ring, ring[1:]):
+        x1, y1 = float(start[0]), float(start[1])
+        x2, y2 = float(end[0]), float(end[1])
+        cross = (longitude - x1) * (y2 - y1) - (latitude - y1) * (x2 - x1)
+        if (
+            abs(cross) <= 1e-12
+            and min(x1, x2) - 1e-12 <= longitude <= max(x1, x2) + 1e-12
+            and min(y1, y2) - 1e-12 <= latitude <= max(y1, y2) + 1e-12
+        ):
+            return True
+        if (y1 > latitude) != (y2 > latitude):
+            crossing_lon = x1 + (latitude - y1) * (x2 - x1) / (y2 - y1)
+            if longitude < crossing_lon:
+                inside = not inside
+    return inside
+
+
+def _point_in_selection(
+    latitude: float, longitude: float, selection: dict[str, Any]
+) -> bool:
+    if selection["mode"] == "radius":
+        lat1 = math.radians(float(selection["latitude"]))
+        lat2 = math.radians(latitude)
+        delta_lat = lat2 - lat1
+        delta_lon = math.radians(
+            (longitude - float(selection["longitude"]) + 180.0) % 360.0 - 180.0
+        )
+        haversine = (
+            math.sin(delta_lat / 2.0) ** 2
+            + math.cos(lat1)
+            * math.cos(lat2)
+            * math.sin(delta_lon / 2.0) ** 2
+        )
+        distance_km = 6371.0088 * 2.0 * math.asin(
+            math.sqrt(min(1.0, max(0.0, haversine)))
+        )
+        return distance_km <= float(selection["radius_km"])
+
+    rings = selection["geometry"]["coordinates"]
+    return _point_in_ring(longitude, latitude, rings[0]) and not any(
+        _point_in_ring(longitude, latitude, hole) for hole in rings[1:]
+    )
 
 
 def _seed_from_request(req: AnalyzeRequest) -> int:
-    key = f"{req.location}|{req.latitude:.4f}|{req.longitude:.4f}|{req.start_year}|{req.end_year}|{req.radius_km}"
+    key = (
+        f"{req.latitude:.6f}|{req.longitude:.6f}|{req.start_year}|"
+        f"{req.end_year}|{req.radius_km}|{json.dumps(req.geometry, sort_keys=True)}"
+    )
     return int(hashlib.sha256(key.encode("utf-8")).hexdigest()[:8], 16)
 
 
@@ -174,12 +320,7 @@ def _simulate_arrays(req: AnalyzeRequest, bounds: dict[str, float], size: int) -
     rng = np.random.default_rng(_seed_from_request(req))
     yy, xx = np.meshgrid(np.linspace(0.0, 1.0, size), np.linspace(0.0, 1.0, size), indexing="ij")
 
-    if req.geometry and req.geometry.get("coordinates"):
-        valid = _polygon_mask(req.geometry, bounds, size)
-    else:
-        center = (size - 1) / 2.0
-        radius_px = size * 0.48
-        valid = (((np.arange(size)[:, None] - center) ** 2 + (np.arange(size)[None, :] - center) ** 2) <= radius_px**2)
+    valid = _selection_mask(req, bounds, size)
 
     cloud_patch = ((xx - 0.78) ** 2 + (yy - 0.22) ** 2) < 0.008
     valid = valid & ~cloud_patch & (rng.random((size, size)) > 0.015)
@@ -297,7 +438,11 @@ def _simulate_arrays(req: AnalyzeRequest, bounds: dict[str, float], size: int) -
     }
 
 
-def _render_rgb_from_bands(bands: dict[str, np.ndarray], valid_mask: np.ndarray) -> Image.Image:
+def _render_rgb_from_bands(
+    bands: dict[str, np.ndarray],
+    valid_mask: np.ndarray,
+    selection_mask: np.ndarray | None = None,
+) -> Image.Image:
     r = np.nan_to_num(bands["B4"], nan=0.0)
     g = np.nan_to_num(bands["B3"], nan=0.0)
     b = np.nan_to_num(bands["B2"], nan=0.0)
@@ -305,12 +450,16 @@ def _render_rgb_from_bands(bands: dict[str, np.ndarray], valid_mask: np.ndarray)
     # Contrast stretch for Sentinel-2 surface reflectance
     rgb = np.clip((rgb / 0.30) * 255.0, 0, 255).astype(np.uint8)
     rgb[~valid_mask] = (18, 22, 30)
+    if selection_mask is not None:
+        rgba = np.dstack((rgb, selection_mask.astype(np.uint8) * 255))
+        return Image.fromarray(rgba, mode="RGBA")
     return Image.fromarray(rgb, mode="RGB")
 
 
 def _compute_hotspots_5x5(
     masks: dict[str, np.ndarray],
     valid_mask: np.ndarray,
+    selection_mask: np.ndarray,
     bounds: dict[str, float],
     pixel_area_km2: float,
     size: int,
@@ -341,7 +490,10 @@ def _compute_hotspots_5x5(
             c0 = c * step
             c1 = (c + 1) * step if c < tile_div - 1 else size
 
-            tile_total = int((r1 - r0) * (c1 - c0))
+            tile_selection = selection_mask[r0:r1, c0:c1]
+            tile_total = int(tile_selection.sum())
+            if tile_total == 0:
+                continue
             tile_valid = int(valid_mask[r0:r1, c0:c1].sum())
             tile_changed = int(changed[r0:r1, c0:c1].sum())
             if tile_valid == 0 or tile_changed == 0:
@@ -358,20 +510,52 @@ def _compute_hotspots_5x5(
             coverage_pct = round((tile_valid / tile_total) * 100.0, 2)
             changed_pct = round((tile_changed / tile_valid) * 100.0, 2)
 
-            candidates.append({
-                "center_lat": round((t_north + t_south) / 2.0, 6),
-                "center_lon": round((t_west + t_east) / 2.0, 6),
-                "bounds": {"west": t_west, "south": t_south, "east": t_east, "north": t_north},
-                "geometry": {
+            footprint_parts: list[list[list[list[float]]]] = []
+            for local_row in range(r1 - r0):
+                selected_row = tile_selection[local_row]
+                edges = np.diff(
+                    np.pad(selected_row.astype(np.int8), (1, 1), constant_values=0)
+                )
+                starts = np.flatnonzero(edges == 1)
+                ends = np.flatnonzero(edges == -1)
+                absolute_row = r0 + local_row
+                cell_north = north - absolute_row * (north - south) / size
+                cell_south = north - (absolute_row + 1) * (north - south) / size
+                for start, end in zip(starts, ends):
+                    cell_west = west + (c0 + int(start)) * (east - west) / size
+                    cell_east = west + (c0 + int(end)) * (east - west) / size
+                    footprint_parts.append([[
+                        [cell_west, cell_south],
+                        [cell_east, cell_south],
+                        [cell_east, cell_north],
+                        [cell_west, cell_north],
+                        [cell_west, cell_south],
+                    ]])
+
+            changed_rows, changed_cols = np.nonzero(changed[r0:r1, c0:c1])
+            center_lat = north - (
+                r0 + float(changed_rows.mean()) + 0.5
+            ) * (north - south) / size
+            center_lon = west + (
+                c0 + float(changed_cols.mean()) + 0.5
+            ) * (east - west) / size
+            footprint: dict[str, Any]
+            if len(footprint_parts) == 1:
+                footprint = {
                     "type": "Polygon",
-                    "coordinates": [[
-                        [t_west, t_south],
-                        [t_east, t_south],
-                        [t_east, t_north],
-                        [t_west, t_north],
-                        [t_west, t_south],
-                    ]],
-                },
+                    "coordinates": footprint_parts[0],
+                }
+            else:
+                footprint = {
+                    "type": "MultiPolygon",
+                    "coordinates": footprint_parts,
+                }
+
+            candidates.append({
+                "center_lat": round(center_lat, 6),
+                "center_lon": round(center_lon, 6),
+                "bounds": {"west": t_west, "south": t_south, "east": t_east, "north": t_north},
+                "geometry": footprint,
                 "total_area_km2": round(tile_total * pixel_area_km2, 4),
                 "valid_area_km2": valid_km2,
                 "changed_area_km2": area_km2,
@@ -434,9 +618,31 @@ def _build_environmental_assessment(metrics: dict[str, Any], req: AnalyzeRequest
     }
 
 
+def read_status(analysis_dir: Path) -> dict[str, Any]:
+    with _STATUS_IO_LOCK:
+        return json.loads((analysis_dir / "status.json").read_text(encoding="utf-8"))
+
+
 def write_status(analysis_dir: Path, payload: dict[str, Any]) -> None:
     analysis_dir.mkdir(parents=True, exist_ok=True)
-    (analysis_dir / "status.json").write_text(json.dumps(payload, indent=2), encoding="utf-8")
+    status_file = analysis_dir / "status.json"
+    temporary_path: Path | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            encoding="utf-8",
+            dir=analysis_dir,
+            prefix=".status-",
+            suffix=".tmp",
+            delete=False,
+        ) as temporary_file:
+            temporary_path = Path(temporary_file.name)
+            json.dump(payload, temporary_file, indent=2)
+        with _STATUS_IO_LOCK:
+            os.replace(temporary_path, status_file)
+    finally:
+        if temporary_path is not None and temporary_path.exists():
+            temporary_path.unlink()
 
 
 def run_analysis(analysis_id: str, req: AnalyzeRequest, mode: str | None = None) -> None:
@@ -457,6 +663,7 @@ def run_analysis(analysis_id: str, req: AnalyzeRequest, mode: str | None = None)
 
         bounds = compute_bounds(req)
         size = GRID_SIZE
+        selection_mask = _selection_mask(req, bounds, size)
 
         if active_mode == "earthengine":
             from services.satellite_service import acquire_earthengine_pair
@@ -469,6 +676,9 @@ def run_analysis(analysis_id: str, req: AnalyzeRequest, mode: str | None = None)
                 start_month=req.start_month,
                 end_month=req.end_month,
                 geometry=req.geometry,
+                latitude=req.latitude,
+                longitude=req.longitude,
+                radius_km=req.radius_km,
                 latest_available=req.latest_available,
             )
         elif active_mode == "simulated":
@@ -488,9 +698,7 @@ def run_analysis(analysis_id: str, req: AnalyzeRequest, mode: str | None = None)
         a_data = acquired["after"]
         before_cls = b_data["cls"]
         after_cls = a_data["cls"]
-        common_valid = b_data["valid"] & a_data["valid"]
-        if req.geometry and req.geometry.get("coordinates"):
-            common_valid = common_valid & _polygon_mask(req.geometry, bounds, size)
+        common_valid = b_data["valid"] & a_data["valid"] & selection_mask
 
         uncertain_mask = common_valid & (
             (b_data["top_prob"] < MIN_CLASS_PROBABILITY)
@@ -500,8 +708,12 @@ def run_analysis(analysis_id: str, req: AnalyzeRequest, mode: str | None = None)
         )
 
         # RGB previews
-        _render_rgb_from_bands(b_data["bands"], b_data["valid"]).save(analysis_dir / "before.png", format="PNG")
-        _render_rgb_from_bands(a_data["bands"], a_data["valid"]).save(analysis_dir / "after.png", format="PNG")
+        _render_rgb_from_bands(
+            b_data["bands"], common_valid, selection_mask
+        ).save(analysis_dir / "before.png", format="PNG")
+        _render_rgb_from_bands(
+            a_data["bands"], common_valid, selection_mask
+        ).save(analysis_dir / "after.png", format="PNG")
 
         # Class maps
         render_class_map_png(before_cls, common_valid).save(analysis_dir / "before_classes.png", format="PNG")
@@ -551,6 +763,7 @@ def run_analysis(analysis_id: str, req: AnalyzeRequest, mode: str | None = None)
             uncertain_mask=uncertain_mask,
             pixel_area_km2=acquired["pixel_area_km2"],
             apply_noise_filter=True,
+            selection_mask=selection_mask,
         )
         masks = change["masks"]
         metrics = change["metrics"]
@@ -578,6 +791,7 @@ def run_analysis(analysis_id: str, req: AnalyzeRequest, mode: str | None = None)
             before=before_cls,
             after=after_cls,
             valid=common_valid,
+            selected=selection_mask,
             changed=masks["changed"],
             uncertain=masks["uncertain"],
             top_prob_before=b_data["top_prob"],
@@ -613,6 +827,14 @@ def run_analysis(analysis_id: str, req: AnalyzeRequest, mode: str | None = None)
             "resolution_approx_m": acquired["resolution_approx_m"],
             "crs": acquired["crs"],
             "bounds": bounds,
+            "selection": {
+                "mode": "polygon" if req.geometry is not None else "radius",
+                "geometry": req.geometry
+                if req.geometry is not None
+                else _circle_geometry(
+                    req.latitude, req.longitude, req.radius_km
+                ),
+            },
             "alignment": acquired["alignment"],
         }
         (analysis_dir / "grid.json").write_text(json.dumps(grid_meta, indent=2), encoding="utf-8")
@@ -625,7 +847,14 @@ def run_analysis(analysis_id: str, req: AnalyzeRequest, mode: str | None = None)
             "mode": active_mode,
         })
 
-        hotspots = _compute_hotspots_5x5(masks, common_valid, bounds, acquired["pixel_area_km2"], size)
+        hotspots = _compute_hotspots_5x5(
+            masks,
+            common_valid,
+            selection_mask,
+            bounds,
+            acquired["pixel_area_km2"],
+            size,
+        )
         (analysis_dir / "hotspots.json").write_text(
             json.dumps({"analysis_id": analysis_id, "mode": active_mode, "grid": "5x5", "hotspots": hotspots}, indent=2),
             encoding="utf-8",
@@ -748,6 +977,18 @@ def run_analysis(analysis_id: str, req: AnalyzeRequest, mode: str | None = None)
             "start_year": req.start_year,
             "end_year": req.end_year,
             "radius_km": req.radius_km,
+            "analysis_selection": {
+                "mode": "polygon" if req.geometry is not None else "radius",
+                "geometry": req.geometry
+                if req.geometry is not None
+                else _circle_geometry(
+                    req.latitude, req.longitude, req.radius_km
+                ),
+                "latitude": req.latitude,
+                "longitude": req.longitude,
+                "radius_km": req.radius_km,
+                "area_km2": metrics["total_area_km2"],
+            },
             "latest_available": req.latest_available,
             "before_period": {
                 "start_date": b_data["start_date"],
@@ -834,6 +1075,9 @@ def inspect_pixel(analysis_id: str, lat: float, lon: float) -> dict[str, Any]:
             f"Coordinates ({lat}, {lon}) are outside analysis bounds "
             f"[{west}, {south}, {east}, {north}]"
         )
+    selection = results.get("analysis_selection")
+    if selection is not None and not _point_in_selection(lat, lon, selection):
+        raise ValueError("Coordinates are outside the analyzed AOI.")
 
     col = min(size - 1, max(0, int((lon - west) / max(east - west, 1e-9) * size)))
     row = min(size - 1, max(0, int((north - lat) / max(north - south, 1e-9) * size)))
@@ -843,6 +1087,10 @@ def inspect_pixel(analysis_id: str, lat: float, lon: float) -> dict[str, Any]:
         return round(f, 4) if math.isfinite(f) else None
 
     with np.load(analysis_dir / "pixels.npz") as data:
+        if "selected" in data and not bool(data["selected"][row, col]):
+            raise ValueError(
+                "This pixel center falls outside the rasterized analyzed AOI."
+            )
         before_cls = int(data["before"][row, col])
         after_cls = int(data["after"][row, col])
         is_valid = bool(data["valid"][row, col])
@@ -976,7 +1224,7 @@ def list_analysis_history() -> list[dict[str, Any]]:
         if not status_file.exists():
             continue
         try:
-            st = json.loads(status_file.read_text(encoding="utf-8"))
+            st = read_status(child)
             req_file = child / "request.json"
             req_data = json.loads(req_file.read_text(encoding="utf-8")) if req_file.exists() else {}
             res_file = child / "results.json"

@@ -1,5 +1,6 @@
 "use client";
 
+import { HistoryAccess } from "./HistoryAccess";
 import { Toaster } from "sonner";
 import { AiAssistant } from "@/components/chat/AiAssistant";
 import { OfflineBanner } from "@/components/shared/OfflineBanner";
@@ -9,8 +10,10 @@ export function GlobalShell({ children }: { children: React.ReactNode }) {
   return (
     <TooltipProvider>
       <OfflineBanner />
-      {children}
-      <AiAssistant />
+      <HistoryAccess>
+        {children}
+        <AiAssistant />
+      </HistoryAccess>
       <Toaster
         theme="dark"
         position="top-right"

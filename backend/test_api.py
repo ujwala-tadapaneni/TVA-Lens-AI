@@ -5,17 +5,29 @@ from __future__ import annotations
 import io
 import json
 import shutil
+import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
+from typing import Any
 from unittest.mock import patch
 
 import numpy as np
 from fastapi.testclient import TestClient
 from PIL import Image
 
+import analysis
 import main
-from analysis import AGRICULTURE, BARE_GROUND, URBAN, VEGETATION, WATER, compute_change_statistics
+from analysis import (
+    AGRICULTURE,
+    BARE_GROUND,
+    URBAN,
+    VEGETATION,
+    WATER,
+    compute_change_statistics,
+    write_status,
+)
 from config import DATA_DIR
 
 
@@ -26,14 +38,62 @@ class TerraLensBackendTests(unittest.TestCase):
         main.config.DATA_MODE = "simulated"
         main.config.GEMINI_API_KEY = ""
         main.config.GEMINI_MODEL = ""
+        self._cloud = main.CLOUD
+        main.CLOUD = None
         self.client = TestClient(main.app)
         self.created_ids: list[str] = []
 
     def tearDown(self) -> None:
+        main.CLOUD = self._cloud
         for aid in self.created_ids:
             target = DATA_DIR / aid
             if target.exists():
                 shutil.rmtree(target, ignore_errors=True)
+
+    def test_status_updates_replace_file_atomically(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            analysis_dir = Path(temp_dir)
+            initial = {"status": "processing", "progress": 10}
+            updated = {"status": "processing", "progress": 50}
+            write_status(analysis_dir, initial)
+            replacement_started = threading.Event()
+            allow_replacement = threading.Event()
+            reader_started = threading.Event()
+            reader_finished = threading.Event()
+            observed: list[dict[str, Any]] = []
+            original_replace = analysis.os.replace
+
+            def pause_replacement(source: Path, destination: Path) -> None:
+                replacement_started.set()
+                if not allow_replacement.wait(timeout=5):
+                    raise TimeoutError("Timed out waiting to allow atomic status replacement")
+                original_replace(source, destination)
+
+            def read_during_replacement() -> None:
+                reader_started.set()
+                try:
+                    observed.append(main._load_status(analysis_dir))
+                finally:
+                    reader_finished.set()
+
+            with patch.object(analysis.os, "replace", side_effect=pause_replacement):
+                writer = threading.Thread(target=write_status, args=(analysis_dir, updated))
+                writer.start()
+                reader = threading.Thread(target=read_during_replacement)
+                try:
+                    self.assertTrue(replacement_started.wait(timeout=5))
+                    reader.start()
+                    self.assertTrue(reader_started.wait(timeout=5))
+                    self.assertFalse(reader_finished.wait(timeout=0.05))
+                finally:
+                    allow_replacement.set()
+                    writer.join(timeout=5)
+                    if reader.ident is not None:
+                        reader.join(timeout=5)
+
+            self.assertFalse(writer.is_alive())
+            self.assertFalse(reader.is_alive())
+            self.assertEqual(observed, [updated])
 
     def _wait_for_completion(self, analysis_id: str, timeout: float = 10.0) -> dict:
         deadline = time.time() + timeout

@@ -75,6 +75,7 @@ export function AnalysisSidebar() {
   const radiusKm = useTerraStore((s) => s.radiusKm);
   const drawMode = useTerraStore((s) => s.drawMode);
   const drawnAreaSqKm = useTerraStore((s) => s.drawnAreaSqKm);
+  const analysisSelection = useTerraStore((s) => s.analysisSelection);
   const latestAvailable = useTerraStore((s) => s.latestAvailable);
   const layers = useTerraStore((s) => s.layers);
   const analysisStatus = useTerraStore((s) => s.analysisStatus);
@@ -246,7 +247,10 @@ export function AnalysisSidebar() {
             <button
               key={r}
               type="button"
-              onClick={() => setRadiusKm(r)}
+              onClick={() => {
+                setRadiusKm(r);
+                setDrawMode("radius");
+              }}
               className={cn(
                 "rounded-md border py-1 font-mono text-[11px] transition-colors",
                 radiusKm === r
@@ -258,6 +262,10 @@ export function AnalysisSidebar() {
             </button>
           ))}
         </div>
+        <p className="text-[10px] leading-relaxed text-slate-500">
+          Search only moves the map. Choose a radius and click the map to set its
+          center, or draw a polygon; analysis uses only that plotted area.
+        </p>
 
         <Button
           type="button"
@@ -288,7 +296,7 @@ export function AnalysisSidebar() {
         <Button
           type="button"
           onClick={() => void runAnalysis()}
-          disabled={isRunning}
+          disabled={isRunning || !analysisSelection}
           className="h-10 w-full gap-2 rounded-xl bg-[#00E5A0] text-xs font-semibold text-[#060B14] shadow-[0_0_20px_rgba(0,229,160,0.25)] hover:bg-[#00E5A0]/90"
         >
           {isRunning ? (
@@ -303,6 +311,12 @@ export function AnalysisSidebar() {
             </>
           )}
         </Button>
+
+        {!analysisSelection && !isRunning && (
+          <p className="text-[10px] text-amber-300/80">
+            Plot a radius or finish a polygon on the map to enable analysis.
+          </p>
+        )}
 
         {isRunning && (
           <div className="space-y-1.5 rounded-lg border border-[#203047] bg-[#060B14] p-2.5">

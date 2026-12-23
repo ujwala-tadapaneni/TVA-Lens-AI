@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import threading
 import time
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from typing import Any, Callable, Optional
 
 import config
@@ -262,6 +264,52 @@ def get_sentinel2_map_tile(zoom: int, x: int, y: int) -> bytes:
         ) from exc
 
 
+_EE_SCOPES = (
+    "https://www.googleapis.com/auth/earthengine",
+    "https://www.googleapis.com/auth/cloud-platform",
+)
+
+
+def _credentials_from_service_account_file(path: str) -> Any:
+    from google.oauth2 import service_account
+
+    return service_account.Credentials.from_service_account_file(path, scopes=_EE_SCOPES)
+
+
+def _credentials_from_adc() -> Any:
+    import google.auth
+
+    credentials, _project = google.auth.default(scopes=list(_EE_SCOPES))
+    return credentials
+
+
+def initialize_earth_engine_client(ee: Any, project_id: str) -> None:
+    """Initialize Earth Engine without interactive browser prompts.
+
+    Order:
+    1. GOOGLE_APPLICATION_CREDENTIALS service-account JSON (Render secret file).
+    2. Application Default Credentials.
+    3. Existing local Earth Engine user credentials.
+    """
+    cred_path = (config.GOOGLE_APPLICATION_CREDENTIALS or os.getenv("GOOGLE_APPLICATION_CREDENTIALS", "")).strip()
+    if cred_path:
+        resolved = Path(cred_path)
+        if not resolved.is_file():
+            raise FileNotFoundError(
+                "GOOGLE_APPLICATION_CREDENTIALS does not point to a readable credential file."
+            )
+        ee.Initialize(credentials=_credentials_from_service_account_file(str(resolved)), project=project_id)
+        return
+
+    try:
+        ee.Initialize(credentials=_credentials_from_adc(), project=project_id)
+        return
+    except Exception:
+        logger.debug("Application Default Credentials unavailable; using local Earth Engine credentials.")
+
+    ee.Initialize(project=project_id)
+
+
 def initialize_earth_engine(
     force: bool = False,
     project_id: Optional[str] = None,
@@ -326,7 +374,10 @@ def initialize_earth_engine(
 
     try:
         ee = _import_ee(ee_module)
-        _retry_transient(lambda: ee.Initialize(project=pid))
+        if ee_module is None:
+            _retry_transient(lambda: initialize_earth_engine_client(ee, pid))
+        else:
+            _retry_transient(lambda: ee.Initialize(project=pid))
         with _state_lock:
             _initialized = True
             _authenticated = True

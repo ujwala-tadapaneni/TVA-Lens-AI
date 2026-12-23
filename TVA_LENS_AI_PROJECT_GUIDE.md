@@ -5,7 +5,6 @@ This guide describes the application from its current source code and dependency
 > **Important:** The project supports both `earthengine` and `simulated` data modes. Simulated results are for development/demo use and are not observations from satellites. At the time this guide was prepared, `GET /api/health` reported `mode: earthengine` and Earth Engine as connected. That can change with the local environment and credentials.
 
 ## 1. What the project does
-
 TVA Lens AI compares land-cover observations from two time periods over a selected place. It helps a person see where land cover may have changed, inspect map layers and pixels, explore summary statistics, and download a report.
 
 It is a **change-screening and decision-support tool**. A detected change is not proof of illegal construction, a legal violation, or the exact cause of a change. Those conclusions require other evidence and, often, field verification.

@@ -1,5 +1,9 @@
 import type { Feature, FeatureCollection, Polygon } from "geojson";
 import { LAND_COVER_META, PRESET_LOCATIONS } from "@/lib/constants";
+import {
+  createPolygonSelection,
+  createRadiusSelection,
+} from "@/lib/analysisSelection";
 import type {
   AnalysisResult,
   AnalyzeRequestPayload,
@@ -212,23 +216,26 @@ function buildLocationOverlays(
 }
 
 export function generateMockAnalysis(payload: AnalyzeRequestPayload): AnalysisResult {
-  const location =
-    PRESET_LOCATIONS.find((l) => l.id === payload.locationId) ?? {
-      ...PRESET_LOCATIONS[0],
-      id: payload.locationId || "custom-aoi",
-      name: payload.locationId === "custom" ? "Custom Drawn AOI" : PRESET_LOCATIONS[0].name,
-      latitude: payload.latitude,
-      longitude: payload.longitude,
-    };
+  const analysisSelection = payload.aoiGeoJson
+    ? createPolygonSelection(payload.aoiGeoJson)
+    : createRadiusSelection(
+        payload.latitude,
+        payload.longitude,
+        payload.radiusKm ?? 1
+      );
+  const location = {
+    ...PRESET_LOCATIONS[0],
+    id: payload.locationId || "custom-aoi",
+    name: payload.aoiGeoJson ? "Polygon AOI" : "Radius AOI",
+    latitude: payload.latitude,
+    longitude: payload.longitude,
+  };
 
   const startYear = Math.min(payload.startYear, payload.endYear - 1);
   const endYear = Math.max(payload.endYear, startYear + 1);
   const span = endYear - startYear;
 
-  const circleArea = Math.PI * payload.radiusKm * payload.radiusKm;
-  const totalAreaSqKm = Number(
-    (payload.aoiGeoJson ? Math.max(24, circleArea * 0.68) : circleArea).toFixed(2)
-  );
+  const totalAreaSqKm = Number(analysisSelection.areaSqKm.toFixed(2));
 
   const changeRatio = Math.min(0.32, 0.075 + span * 0.018);
   const changedAreaSqKm = Number((totalAreaSqKm * changeRatio).toFixed(2));
@@ -330,6 +337,7 @@ export function generateMockAnalysis(payload: AnalyzeRequestPayload): AnalysisRe
     startYear,
     endYear,
     radiusKm: payload.radiusKm,
+    analysisSelection,
     polygonAreaSqKm: payload.aoiGeoJson ? totalAreaSqKm : null,
     satelliteSource: "Sentinel-2 L2A Multispectral + Sentinel-1 SAR",
     cloudCoverPct: 3.2,

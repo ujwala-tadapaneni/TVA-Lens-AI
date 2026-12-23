@@ -148,6 +148,9 @@ def acquire_earthengine_pair(
     end_month: int = 4,
     geometry: dict[str, Any] | None = None,
     latest_available: bool = False,
+    latitude: float | None = None,
+    longitude: float | None = None,
+    radius_km: float | None = None,
 ) -> dict[str, Any]:
     """Acquire pixel-aligned historical and recent Sentinel-2 + Dynamic World arrays from GEE."""
     access = ee_service.check_earth_engine_access()
@@ -163,7 +166,9 @@ def acquire_earthengine_pair(
     if geometry:
         region = ee.Geometry(geometry)
     else:
-        region = ee.Geometry.Rectangle([west, south, east, north])
+        if latitude is None or longitude is None or radius_km is None:
+            raise ValueError("Radius selections require a center and radius.")
+        region = ee.Geometry.Point([longitude, latitude]).buffer(radius_km * 1000.0)
 
     scale_x = (east - west) / float(grid_size)
     scale_y = -((north - south) / float(grid_size))

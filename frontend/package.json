@@ -10,6 +10,7 @@
   },
   "dependencies": {
     "@base-ui/react": "^1.10.0",
+    "@supabase/supabase-js": "2.121.0",
     "@turf/turf": "^7.5.1",
     "axios": "^1.22.0",
     "class-variance-authority": "^0.7.1",

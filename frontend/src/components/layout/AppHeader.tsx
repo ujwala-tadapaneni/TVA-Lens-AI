@@ -1,5 +1,6 @@
 "use client";
 
+import { HistoryButton } from "./HistoryAccess";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
@@ -100,7 +101,7 @@ export function AppHeader() {
 
         {/* Telemetry Status & Mobile Drawer */}
         <div className="flex items-center gap-2.5">
-          <div className="hidden items-center gap-2 rounded-lg border border-[#203047] bg-[#0B1220] px-2.5 py-1 text-xs xl:flex">
+          <div className="hidden items-center gap-2 rounded-lg border border-[#203047] bg-[#0B1220] px-2.5 py-1 text-xs 2xl:flex">
             <span className="size-2 rounded-full bg-[#00E5A0] animate-pulse" />
             <span className="font-medium text-slate-200">{selectedLocation.name}</span>
             <span className="text-slate-500">•</span>
@@ -109,6 +110,7 @@ export function AppHeader() {
             </span>
           </div>
 
+          <HistoryButton />
           <Badge
             variant="outline"
             className="hidden border-[#203047] bg-[#111C2E] text-[11px] text-slate-300 sm:inline-flex"

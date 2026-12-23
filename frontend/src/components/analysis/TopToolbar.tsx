@@ -2,12 +2,12 @@
 
 import {
   Crosshair,
+  Circle,
   Hand,
   PanelLeft,
   PanelRight,
   Pencil,
   Pentagon,
-  Square,
   Trash2,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
@@ -26,7 +26,7 @@ interface TopToolbarProps {
 
 const DRAW_TOOLS: { id: DrawToolMode; label: string; icon: typeof Hand }[] = [
   { id: "pan", label: "Pan", icon: Hand },
-  { id: "rectangle", label: "Rectangle", icon: Square },
+  { id: "radius", label: "Radius", icon: Circle },
   { id: "polygon", label: "Polygon", icon: Pentagon },
   { id: "select", label: "Edit", icon: Pencil },
 ];
@@ -42,12 +42,11 @@ export function TopToolbar({
   const setDrawMode = useTerraStore((s) => s.setDrawMode);
   const drawnAreaSqKm = useTerraStore((s) => s.drawnAreaSqKm);
   const radiusKm = useTerraStore((s) => s.radiusKm);
+  const analysisSelection = useTerraStore((s) => s.analysisSelection);
   const leftSidebarOpen = useTerraStore((s) => s.leftSidebarOpen);
   const rightPanelOpen = useTerraStore((s) => s.rightPanelOpen);
   const setLeftSidebarOpen = useTerraStore((s) => s.setLeftSidebarOpen);
   const setRightPanelOpen = useTerraStore((s) => s.setRightPanelOpen);
-
-  const fallbackCircleArea = Number((Math.PI * radiusKm * radiusKm).toFixed(1));
 
   return (
     <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#203047] bg-[#0B1220]/95 px-3 py-2">
@@ -137,9 +136,11 @@ export function TopToolbar({
         >
           AOI:{" "}
           <span className="ml-1 text-[#00E5A0]">
-            {drawnAreaSqKm !== null
-              ? `${drawnAreaSqKm} km² (Polygon)`
-              : `${fallbackCircleArea} km² (${radiusKm}km R)`}
+            {!analysisSelection
+              ? "Not selected"
+              : analysisSelection.mode === "polygon"
+                ? `${drawnAreaSqKm ?? analysisSelection.areaSqKm.toFixed(2)} km² (Polygon)`
+                : `${analysisSelection.areaSqKm.toFixed(2)} km² (${radiusKm}km R)`}
           </span>
         </Badge>
 

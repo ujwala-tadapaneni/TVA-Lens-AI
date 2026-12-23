@@ -13,6 +13,7 @@ import numpy as np
 from fastapi.testclient import TestClient
 
 import main
+from analysis import _point_in_selection
 from config import DATA_DIR
 from services.change_detection import compute_full_change_analysis
 from services.spectral_indices import compute_bsi, compute_mndwi, compute_ndbi, compute_ndvi, compute_ndwi
@@ -23,10 +24,13 @@ class FullPipelineOfflineTests(unittest.TestCase):
         main.config.DATA_MODE = "simulated"
         main.config.GEMINI_API_KEY = ""
         main.config.GEMINI_MODEL = ""
+        self._cloud = main.CLOUD
+        main.CLOUD = None
         self.client = TestClient(main.app)
         self.created_ids: list[str] = []
 
     def tearDown(self) -> None:
+        main.CLOUD = self._cloud
         for aid in self.created_ids:
             target = DATA_DIR / aid
             if target.exists():
@@ -107,6 +111,80 @@ class FullPipelineOfflineTests(unittest.TestCase):
         }
         self.assertEqual(self.client.post("/api/analyze", json=bowtie).status_code, 422)
 
+    def test_polygon_aoi_masks_statistics_pixels_and_hotspot_footprints(self) -> None:
+        req_body = {
+            "location": "Polygon AOI",
+            "latitude": 17.805,
+            "longitude": 83.355,
+            "start_year": 2019,
+            "end_year": 2026,
+            "radius_km": None,
+            "geometry": {
+                "type": "Polygon",
+                "coordinates": [[
+                    [83.34, 17.80],
+                    [83.37, 17.80],
+                    [83.355, 17.83],
+                    [83.34, 17.80],
+                ]],
+            },
+            "force_refresh": True,
+        }
+        response = self.client.post("/api/analyze", json=req_body)
+        self.assertEqual(response.status_code, 202)
+        analysis_id = response.json()["analysis_id"]
+        self.created_ids.append(analysis_id)
+        self._wait(analysis_id)
+
+        results = self.client.get(f"/api/results/{analysis_id}").json()
+        selection = results["analysis_selection"]
+        metrics = results["metrics"]
+        self.assertEqual(selection["mode"], "polygon")
+        self.assertIsNone(results["radius_km"])
+        self.assertAlmostEqual(
+            metrics["total_area_km2"], selection["area_km2"], places=4
+        )
+        self.assertGreater(metrics["total_area_km2"], 0)
+        self.assertGreater(metrics["valid_area_km2"], 0)
+        self.assertLess(metrics["total_area_km2"], 6.0)
+
+        inside = self.client.get(
+            f"/api/pixel/{analysis_id}",
+            params={"lat": 17.805, "lon": 83.355},
+        )
+        self.assertEqual(inside.status_code, 200)
+        outside = self.client.get(
+            f"/api/pixel/{analysis_id}",
+            params={"lat": 17.829, "lon": 83.369},
+        )
+        self.assertEqual(outside.status_code, 422)
+        self.assertIn("outside the analyzed AOI", outside.json()["detail"])
+
+        hotspots = self.client.get(f"/api/hotspots/{analysis_id}").json()["hotspots"]
+        for hotspot in hotspots:
+            geometry = hotspot.get("geometry")
+            self.assertIsNotNone(geometry)
+            polygons = (
+                geometry["coordinates"]
+                if geometry["type"] == "MultiPolygon"
+                else [geometry["coordinates"]]
+            )
+            for polygon in polygons:
+                ring = polygon[0]
+                center_lon = (ring[0][0] + ring[1][0]) / 2.0
+                center_lat = (ring[0][1] + ring[2][1]) / 2.0
+                self.assertTrue(
+                    _point_in_selection(center_lat, center_lon, selection)
+                )
+
+        layers = self.client.get(f"/api/layers/{analysis_id}").json()["layers"]
+        image = self.client.get(layers["after"]["url"])
+        self.assertEqual(image.status_code, 200)
+        from PIL import Image
+
+        rendered = Image.open(io.BytesIO(image.content)).convert("RGBA")
+        self.assertEqual(rendered.getpixel((0, 0))[3], 0)
+
     def test_full_endpoints_validation_import_export_boundary_timeline(self) -> None:
         req_body = {
             "location": "Rushikonda Test",
@@ -125,6 +203,25 @@ class FullPipelineOfflineTests(unittest.TestCase):
 
         # Compatibility fields on /api/results/{id}
         r = self.client.get(f"/api/results/{aid}").json()
+        self.assertEqual(r["analysis_selection"]["mode"], "radius")
+        self.assertEqual(r["analysis_selection"]["geometry"]["type"], "Polygon")
+        self.assertAlmostEqual(r["metrics"]["total_area_km2"], 3.14, delta=0.5)
+        grid = self.client.get(f"/api/metadata/{aid}").json()
+        bounds = grid["bounds"]
+        center_pixel = self.client.get(
+            f"/api/pixel/{aid}",
+            params={"lat": req_body["latitude"], "lon": req_body["longitude"]},
+        )
+        self.assertEqual(center_pixel.status_code, 200)
+        outside_circle = self.client.get(
+            f"/api/pixel/{aid}",
+            params={
+                "lat": bounds["north"] - 1e-5,
+                "lon": bounds["east"] - 1e-5,
+            },
+        )
+        self.assertEqual(outside_circle.status_code, 422)
+        self.assertIn("outside the analyzed AOI", outside_circle.json()["detail"])
         for key in (
             "valid_area_km2",
             "valid_percent",

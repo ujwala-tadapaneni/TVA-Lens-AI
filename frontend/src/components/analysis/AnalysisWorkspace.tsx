@@ -15,6 +15,7 @@ import {
   SheetTitle,
 } from "@/components/ui/sheet";
 import { useAnalysisRunner } from "@/hooks/useAnalysisRunner";
+import { useAnalysisRestore } from "@/hooks/useAnalysisRestore";
 import { useTerraStore } from "@/store/useTerraStore";
 
 export function AnalysisWorkspace() {
@@ -26,6 +27,7 @@ export function AnalysisWorkspace() {
   const leftSidebarOpen = useTerraStore((s) => s.leftSidebarOpen);
   const rightPanelOpen = useTerraStore((s) => s.rightPanelOpen);
   const errorMessage = useTerraStore((s) => s.errorMessage);
+  const { restoreError, retryRestore } = useAnalysisRestore();
   const { runAnalysis } = useAnalysisRunner();
 
   const handleClearDrawing = () => {
@@ -46,6 +48,11 @@ export function AnalysisWorkspace() {
       {errorMessage && (
         <div className="p-3">
           <ErrorCard message={errorMessage} onRetry={() => void runAnalysis()} />
+        </div>
+      )}
+      {restoreError && (
+        <div className="p-3">
+          <ErrorCard message={restoreError} onRetry={retryRestore} />
         </div>
       )}
 

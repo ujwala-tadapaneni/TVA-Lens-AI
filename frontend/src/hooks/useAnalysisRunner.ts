@@ -2,25 +2,31 @@
 
 import { useCallback, useRef } from "react";
 import { toast } from "sonner";
+import { sameAnalysisSelection } from "@/lib/analysisSelection";
 import { terraApi } from "@/lib/api";
 import { useTerraStore } from "@/store/useTerraStore";
 
 export function useAnalysisRunner() {
   const runningRef = useRef(false);
-  const selectedLocation = useTerraStore((s) => s.selectedLocation);
-  const startYear = useTerraStore((s) => s.startYear);
-  const endYear = useTerraStore((s) => s.endYear);
-  const radiusKm = useTerraStore((s) => s.radiusKm);
-  const drawnPolygon = useTerraStore((s) => s.drawnPolygon);
-  const latestAvailable = useTerraStore((s) => s.latestAvailable);
-  const setAnalysisProgress = useTerraStore((s) => s.setAnalysisProgress);
-  const setAnalysisId = useTerraStore((s) => s.setAnalysisId);
-  const beginAnalysis = useTerraStore((s) => s.beginAnalysis);
-  const setAnalysisResults = useTerraStore((s) => s.setAnalysisResults);
-  const setAnalysisError = useTerraStore((s) => s.setAnalysisError);
 
   const runAnalysis = useCallback(async () => {
     if (runningRef.current) return;
+    const snapshot = useTerraStore.getState();
+    const {
+      analysisSelection,
+      selectedLocation,
+      startYear,
+      endYear,
+      latestAvailable,
+      beginAnalysis,
+      setAnalysisProgress,
+      setAnalysisResults,
+      setAnalysisError,
+    } = snapshot;
+    if (!analysisSelection) {
+      toast.error("Plot a radius or polygon AOI before starting analysis.");
+      return;
+    }
     if (startYear >= endYear) {
       toast.error("Start year must be earlier than end year.");
       return;
@@ -30,22 +36,37 @@ export function useAnalysisRunner() {
     beginAnalysis();
 
     try {
-      const { analysisId, result } = await terraApi.analyze(
-        {
-          locationId: selectedLocation.id,
-          latitude: selectedLocation.latitude,
-          longitude: selectedLocation.longitude,
-          startYear,
-          endYear,
-          radiusKm,
-          aoiGeoJson: drawnPolygon,
-          latestAvailable,
-        },
-        (status) => setAnalysisProgress(status.progress, status.stage, status.status)
+      const payload = {
+        locationId: `${analysisSelection.mode}-aoi`,
+        locationName: selectedLocation.name,
+        latitude: analysisSelection.latitude,
+        longitude: analysisSelection.longitude,
+        startYear,
+        endYear,
+        radiusKm: analysisSelection.radiusKm,
+        aoiGeoJson:
+          analysisSelection.mode === "polygon"
+            ? analysisSelection.geometry
+            : null,
+        latestAvailable,
+      };
+      const isSnapshotCurrent = () => {
+        const current = useTerraStore.getState();
+        return (
+          sameAnalysisSelection(current.analysisSelection, analysisSelection) &&
+          current.startYear === startYear &&
+          current.endYear === endYear &&
+          current.latestAvailable === latestAvailable
+        );
+      };
+      const { result } = await terraApi.analyze(payload, (status) =>
+        isSnapshotCurrent() &&
+        setAnalysisProgress(status.progress, status.stage, status.status)
       );
-
-      setAnalysisId(analysisId);
-      await terraApi.status(analysisId, 100);
+      if (!isSnapshotCurrent()) {
+        toast.info("The analysis finished for an earlier selection; current results were not replaced.");
+        return;
+      }
       setAnalysisResults(result);
 
       toast.success(
@@ -55,6 +76,19 @@ export function useAnalysisRunner() {
         }
       );
     } catch (err) {
+      const current = useTerraStore.getState();
+      if (
+        !sameAnalysisSelection(
+          current.analysisSelection,
+          snapshot.analysisSelection
+        ) ||
+        current.startYear !== startYear ||
+        current.endYear !== endYear ||
+        current.latestAvailable !== latestAvailable
+      ) {
+        toast.info("A request for an earlier selection ended; current state was left unchanged.");
+        return;
+      }
       const message =
         err instanceof Error
           ? err.message
@@ -64,21 +98,7 @@ export function useAnalysisRunner() {
     } finally {
       runningRef.current = false;
     }
-  }, [
-    drawnPolygon,
-    endYear,
-    latestAvailable,
-    radiusKm,
-    selectedLocation.id,
-    selectedLocation.latitude,
-    selectedLocation.longitude,
-    setAnalysisError,
-    setAnalysisId,
-    setAnalysisProgress,
-    setAnalysisResults,
-    beginAnalysis,
-    startYear,
-  ]);
+  }, []);
 
   return { runAnalysis };
 }

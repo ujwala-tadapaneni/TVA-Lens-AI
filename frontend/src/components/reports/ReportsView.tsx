@@ -101,13 +101,9 @@ export function ReportsView() {
       return;
     }
     if (kind === "pdf") {
-      const baseUrl = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
-      const reportUrl = `${baseUrl}/api/report/${results.analysisId}`;
-      const link = document.createElement("a");
-      link.href = reportUrl;
-      link.target = "_blank";
-      link.rel = "noopener";
-      link.click();
+      void terraApi
+        .download(results.analysisId, "pdf")
+        .catch(() => toast.error("PDF download failed. Check your session and retry."));
       return;
     }
     window.print();
@@ -120,6 +116,12 @@ export function ReportsView() {
       "Section,Metric,Value,Unit",
       `Summary,Analysis ID,${analysis.analysisId},ID`,
       `Summary,Location,"${analysis.location.name}",Region`,
+      `Summary,AOI Type,${analysis.analysisSelection?.mode ?? "unavailable"},Type`,
+      `Summary,Selected AOI Area,${analysis.analysisSelection?.areaSqKm ?? analysis.metrics.totalAreaSqKm},sq km`,
+      `Summary,AOI Center,"${analysis.analysisSelection?.latitude ?? analysis.location.latitude},${analysis.analysisSelection?.longitude ?? analysis.location.longitude}",Latitude longitude`,
+      ...(analysis.analysisSelection?.mode === "radius"
+        ? [`Summary,AOI Radius,${analysis.analysisSelection.radiusKm},km`]
+        : []),
       `Summary,Window,${analysis.startYear}-${analysis.endYear},Years`,
       `Summary,Total Area,${analysis.metrics.totalAreaSqKm},sq km`,
       `Summary,Changed Area,${analysis.metrics.changedAreaSqKm},sq km`,
