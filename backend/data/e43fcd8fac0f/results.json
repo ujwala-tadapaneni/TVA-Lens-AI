@@ -1,0 +1,1324 @@
+{
+  "analysis_id": "e43fcd8fac0f",
+  "status": "completed",
+  "mode": "simulated",
+  "source": "Synthetic Simulation Engine (non-satellite demonstration data)",
+  "location": "Araku Valley",
+  "latitude": 18.3273,
+  "longitude": 82.8775,
+  "start_year": 2022,
+  "end_year": 2026,
+  "radius_km": 1.0,
+  "generated_at": "2026-12-22T19:50:46.957424+00:00",
+  "processing_duration_seconds": 0.18,
+  "validation_status": "pending",
+  "total_area_km2": 3.9999,
+  "valid_area_km2": 2.7531,
+  "changed_area_km2": 1.1421,
+  "vegetation_loss_km2": 0.6006,
+  "vegetation_gain_km2": 0.1355,
+  "urban_expansion_km2": 0.7097,
+  "water_loss_km2": 0.1167,
+  "water_gain_km2": 0.0,
+  "agricultural_loss_km2": 0.4167,
+  "valid_percent": 68.83,
+  "land_cover_before": {
+    "water": {
+      "area_km2": 0.3274,
+      "area_ha": 32.7384,
+      "percentage": 11.89
+    },
+    "trees": {
+      "area_km2": 0.9062,
+      "area_ha": 90.6227,
+      "percentage": 32.92
+    },
+    "grass": {
+      "area_km2": 0.2429,
+      "area_ha": 24.2914,
+      "percentage": 8.82
+    },
+    "flooded_vegetation": {
+      "area_km2": 0.0,
+      "area_ha": 0.0,
+      "percentage": 0.0
+    },
+    "crops": {
+      "area_km2": 0.8105,
+      "area_ha": 81.0526,
+      "percentage": 29.44
+    },
+    "shrub_and_scrub": {
+      "area_km2": 0.0,
+      "area_ha": 0.0,
+      "percentage": 0.0
+    },
+    "built": {
+      "area_km2": 0.1738,
+      "area_ha": 17.3824,
+      "percentage": 6.31
+    },
+    "bare": {
+      "area_km2": 0.2922,
+      "area_ha": 29.2229,
+      "percentage": 10.61
+    },
+    "snow_and_ice": {
+      "area_km2": 0.0,
+      "area_ha": 0.0,
+      "percentage": 0.0
+    }
+  },
+  "land_cover_after": {
+    "water": {
+      "area_km2": 0.2087,
+      "area_ha": 20.8735,
+      "percentage": 7.58
+    },
+    "trees": {
+      "area_km2": 0.5403,
+      "area_ha": 54.027,
+      "percentage": 19.62
+    },
+    "grass": {
+      "area_km2": 0.1313,
+      "area_ha": 13.1344,
+      "percentage": 4.77
+    },
+    "flooded_vegetation": {
+      "area_km2": 0.0,
+      "area_ha": 0.0,
+      "percentage": 0.0
+    },
+    "crops": {
+      "area_km2": 0.3808,
+      "area_ha": 38.085,
+      "percentage": 13.83
+    },
+    "shrub_and_scrub": {
+      "area_km2": 0.0,
+      "area_ha": 0.0,
+      "percentage": 0.0
+    },
+    "built": {
+      "area_km2": 0.9035,
+      "area_ha": 90.3542,
+      "percentage": 32.82
+    },
+    "bare": {
+      "area_km2": 0.5884,
+      "area_ha": 58.8364,
+      "percentage": 21.37
+    },
+    "snow_and_ice": {
+      "area_km2": 0.0,
+      "area_ha": 0.0,
+      "percentage": 0.0
+    }
+  },
+  "transition_matrix_km2": {
+    "water": {
+      "water": 0.2087,
+      "trees": 0.0,
+      "grass": 0.0,
+      "flooded_vegetation": 0.0,
+      "crops": 0.0,
+      "shrub_and_scrub": 0.0,
+      "built": 0.0,
+      "bare": 0.1186,
+      "snow_and_ice": 0.0
+    },
+    "trees": {
+      "water": 0.0,
+      "trees": 0.4004,
+      "grass": 0.0,
+      "flooded_vegetation": 0.0,
+      "crops": 0.0,
+      "shrub_and_scrub": 0.0,
+      "built": 0.3535,
+      "bare": 0.1523,
+      "snow_and_ice": 0.0
+    },
+    "grass": {
+      "water": 0.0,
+      "trees": 0.0,
+      "grass": 0.1313,
+      "flooded_vegetation": 0.0,
+      "crops": 0.0,
+      "shrub_and_scrub": 0.0,
+      "built": 0.0784,
+      "bare": 0.0332,
+      "snow_and_ice": 0.0
+    },
+    "flooded_vegetation": {
+      "water": 0.0,
+      "trees": 0.0,
+      "grass": 0.0,
+      "flooded_vegetation": 0.0,
+      "crops": 0.0,
+      "shrub_and_scrub": 0.0,
+      "built": 0.0,
+      "bare": 0.0,
+      "snow_and_ice": 0.0
+    },
+    "crops": {
+      "water": 0.0,
+      "trees": 0.1318,
+      "grass": 0.0,
+      "flooded_vegetation": 0.0,
+      "crops": 0.3808,
+      "shrub_and_scrub": 0.0,
+      "built": 0.2978,
+      "bare": 0.0,
+      "snow_and_ice": 0.0
+    },
+    "shrub_and_scrub": {
+      "water": 0.0,
+      "trees": 0.0,
+      "grass": 0.0,
+      "flooded_vegetation": 0.0,
+      "crops": 0.0,
+      "shrub_and_scrub": 0.0,
+      "built": 0.0,
+      "bare": 0.0,
+      "snow_and_ice": 0.0
+    },
+    "built": {
+      "water": 0.0,
+      "trees": 0.0,
+      "grass": 0.0,
+      "flooded_vegetation": 0.0,
+      "crops": 0.0,
+      "shrub_and_scrub": 0.0,
+      "built": 0.1738,
+      "bare": 0.0,
+      "snow_and_ice": 0.0
+    },
+    "bare": {
+      "water": 0.0,
+      "trees": 0.0081,
+      "grass": 0.0,
+      "flooded_vegetation": 0.0,
+      "crops": 0.0,
+      "shrub_and_scrub": 0.0,
+      "built": 0.0,
+      "bare": 0.2842,
+      "snow_and_ice": 0.0
+    },
+    "snow_and_ice": {
+      "water": 0.0,
+      "trees": 0.0,
+      "grass": 0.0,
+      "flooded_vegetation": 0.0,
+      "crops": 0.0,
+      "shrub_and_scrub": 0.0,
+      "built": 0.0,
+      "bare": 0.0,
+      "snow_and_ice": 0.0
+    }
+  },
+  "limitations": [
+    "Simulated mode uses synthetic pixel grids rather than live satellite scenes.",
+    "Do not interpret simulated outputs as real-world geographical evidence.",
+    "Dynamic World V1 is a pretrained external model, not independently labelled ground-truth reference data.",
+    "Model class probabilities are not measured classification accuracy; complete manual validation via labels.csv.",
+    "Resampling 20m SWIR bands (B11/B12) onto the output grid does not create new 10m spatial detail."
+  ],
+  "metrics": {
+    "total_area_km2": 3.9999,
+    "total_area_ha": 399.9899,
+    "total_area_m2": 3999898.93,
+    "valid_analyzed_area_km2": 2.7531,
+    "valid_area_km2": 2.7531,
+    "valid_area_ha": 275.3104,
+    "valid_area_m2": 2753104.26,
+    "excluded_area_km2": 1.2468,
+    "unchanged_area_km2": 1.611,
+    "changed_area_km2": 1.1421,
+    "changed_area_ha": 114.2061,
+    "changed_area_m2": 1142060.99,
+    "tree_loss_km2": 0.4922,
+    "tree_gain_km2": 0.1355,
+    "vegetation_loss_km2": 0.6006,
+    "vegetation_gain_km2": 0.1355,
+    "urban_expansion_km2": 0.7097,
+    "agricultural_loss_km2": 0.4167,
+    "agricultural_gain_km2": 0.0,
+    "water_loss_km2": 0.1167,
+    "water_gain_km2": 0.0,
+    "bare_change_km2": 0.3027,
+    "bare_ground_changes_km2": 0.3027,
+    "uncertain_area_km2": 0.073,
+    "valid_coverage_pct": 68.83
+  },
+  "area_breakdown": {
+    "tree_loss": {
+      "pixels": 2016,
+      "area_m2": 492175.06,
+      "area_ha": 49.2175,
+      "area_km2": 0.4922
+    },
+    "tree_gain": {
+      "pixels": 555,
+      "area_m2": 135494.62,
+      "area_ha": 13.5495,
+      "area_km2": 0.1355
+    },
+    "vegetation_loss": {
+      "pixels": 2460,
+      "area_m2": 600570.76,
+      "area_ha": 60.0571,
+      "area_km2": 0.6006
+    },
+    "vegetation_gain": {
+      "pixels": 555,
+      "area_m2": 135494.62,
+      "area_ha": 13.5495,
+      "area_km2": 0.1355
+    },
+    "urban_expansion": {
+      "pixels": 2907,
+      "area_m2": 709698.86,
+      "area_ha": 70.9699,
+      "area_km2": 0.7097
+    },
+    "agricultural_loss": {
+      "pixels": 1707,
+      "area_m2": 416737.52,
+      "area_ha": 41.6738,
+      "area_km2": 0.4167
+    },
+    "agricultural_gain": {
+      "pixels": 0,
+      "area_m2": 0.0,
+      "area_ha": 0.0,
+      "area_km2": 0.0
+    },
+    "water_loss": {
+      "pixels": 478,
+      "area_m2": 116696.27,
+      "area_ha": 11.6696,
+      "area_km2": 0.1167
+    },
+    "water_gain": {
+      "pixels": 0,
+      "area_m2": 0.0,
+      "area_ha": 0.0,
+      "area_km2": 0.0
+    },
+    "bare_change": {
+      "pixels": 1240,
+      "area_m2": 302726.73,
+      "area_ha": 30.2727,
+      "area_km2": 0.3027
+    },
+    "bare_ground_changes": {
+      "pixels": 1240,
+      "area_m2": 302726.73,
+      "area_ha": 30.2727,
+      "area_km2": 0.3027
+    },
+    "changed": {
+      "pixels": 4678,
+      "area_m2": 1142060.99,
+      "area_ha": 114.2061,
+      "area_km2": 1.1421
+    },
+    "uncertain": {
+      "pixels": 299,
+      "area_m2": 72996.2,
+      "area_ha": 7.2996,
+      "area_km2": 0.073
+    }
+  },
+  "land_cover_distribution": {
+    "before": {
+      "water": {
+        "area_km2": 0.3274,
+        "area_ha": 32.7384,
+        "percentage": 11.89
+      },
+      "trees": {
+        "area_km2": 0.9062,
+        "area_ha": 90.6227,
+        "percentage": 32.92
+      },
+      "grass": {
+        "area_km2": 0.2429,
+        "area_ha": 24.2914,
+        "percentage": 8.82
+      },
+      "flooded_vegetation": {
+        "area_km2": 0.0,
+        "area_ha": 0.0,
+        "percentage": 0.0
+      },
+      "crops": {
+        "area_km2": 0.8105,
+        "area_ha": 81.0526,
+        "percentage": 29.44
+      },
+      "shrub_and_scrub": {
+        "area_km2": 0.0,
+        "area_ha": 0.0,
+        "percentage": 0.0
+      },
+      "built": {
+        "area_km2": 0.1738,
+        "area_ha": 17.3824,
+        "percentage": 6.31
+      },
+      "bare": {
+        "area_km2": 0.2922,
+        "area_ha": 29.2229,
+        "percentage": 10.61
+      },
+      "snow_and_ice": {
+        "area_km2": 0.0,
+        "area_ha": 0.0,
+        "percentage": 0.0
+      }
+    },
+    "after": {
+      "water": {
+        "area_km2": 0.2087,
+        "area_ha": 20.8735,
+        "percentage": 7.58
+      },
+      "trees": {
+        "area_km2": 0.5403,
+        "area_ha": 54.027,
+        "percentage": 19.62
+      },
+      "grass": {
+        "area_km2": 0.1313,
+        "area_ha": 13.1344,
+        "percentage": 4.77
+      },
+      "flooded_vegetation": {
+        "area_km2": 0.0,
+        "area_ha": 0.0,
+        "percentage": 0.0
+      },
+      "crops": {
+        "area_km2": 0.3808,
+        "area_ha": 38.085,
+        "percentage": 13.83
+      },
+      "shrub_and_scrub": {
+        "area_km2": 0.0,
+        "area_ha": 0.0,
+        "percentage": 0.0
+      },
+      "built": {
+        "area_km2": 0.9035,
+        "area_ha": 90.3542,
+        "percentage": 32.82
+      },
+      "bare": {
+        "area_km2": 0.5884,
+        "area_ha": 58.8364,
+        "percentage": 21.37
+      },
+      "snow_and_ice": {
+        "area_km2": 0.0,
+        "area_ha": 0.0,
+        "percentage": 0.0
+      }
+    }
+  },
+  "net_change": {
+    "water": {
+      "delta_km2": -0.1186,
+      "delta_ha": -11.8649,
+      "percent_change": -36.24,
+      "note": null
+    },
+    "trees": {
+      "delta_km2": -0.366,
+      "delta_ha": -36.5958,
+      "percent_change": -40.38,
+      "note": null
+    },
+    "grass": {
+      "delta_km2": -0.1116,
+      "delta_ha": -11.1569,
+      "percent_change": -45.93,
+      "note": null
+    },
+    "flooded_vegetation": {
+      "delta_km2": 0.0,
+      "delta_ha": 0.0,
+      "percent_change": null,
+      "note": "Historical area is zero; percentage change is undefined."
+    },
+    "crops": {
+      "delta_km2": -0.4297,
+      "delta_ha": -42.9677,
+      "percent_change": -53.01,
+      "note": null
+    },
+    "shrub_and_scrub": {
+      "delta_km2": 0.0,
+      "delta_ha": 0.0,
+      "percent_change": null,
+      "note": "Historical area is zero; percentage change is undefined."
+    },
+    "built": {
+      "delta_km2": 0.7297,
+      "delta_ha": 72.9718,
+      "percent_change": 419.8,
+      "note": null
+    },
+    "bare": {
+      "delta_km2": 0.2961,
+      "delta_ha": 29.6135,
+      "percent_change": 101.34,
+      "note": null
+    },
+    "snow_and_ice": {
+      "delta_km2": 0.0,
+      "delta_ha": 0.0,
+      "percent_change": null,
+      "note": "Historical area is zero; percentage change is undefined."
+    }
+  },
+  "specific_transitions_km2": {
+    "trees_to_built": 0.3457,
+    "trees_to_bare": 0.1484,
+    "crops_to_built": 0.291,
+    "water_to_bare": 0.1167,
+    "water_to_built": 0.0,
+    "bare_to_vegetation": 0.0078,
+    "bare_to_built": 0.0,
+    "built_to_vegetation": 0.0,
+    "vegetation_to_crops": 0.0,
+    "crops_to_vegetation": 0.1277
+  },
+  "transformation_matrix": {
+    "water": {
+      "water": 0.2087,
+      "trees": 0.0,
+      "grass": 0.0,
+      "flooded_vegetation": 0.0,
+      "crops": 0.0,
+      "shrub_and_scrub": 0.0,
+      "built": 0.0,
+      "bare": 0.1186,
+      "snow_and_ice": 0.0
+    },
+    "trees": {
+      "water": 0.0,
+      "trees": 0.4004,
+      "grass": 0.0,
+      "flooded_vegetation": 0.0,
+      "crops": 0.0,
+      "shrub_and_scrub": 0.0,
+      "built": 0.3535,
+      "bare": 0.1523,
+      "snow_and_ice": 0.0
+    },
+    "grass": {
+      "water": 0.0,
+      "trees": 0.0,
+      "grass": 0.1313,
+      "flooded_vegetation": 0.0,
+      "crops": 0.0,
+      "shrub_and_scrub": 0.0,
+      "built": 0.0784,
+      "bare": 0.0332,
+      "snow_and_ice": 0.0
+    },
+    "flooded_vegetation": {
+      "water": 0.0,
+      "trees": 0.0,
+      "grass": 0.0,
+      "flooded_vegetation": 0.0,
+      "crops": 0.0,
+      "shrub_and_scrub": 0.0,
+      "built": 0.0,
+      "bare": 0.0,
+      "snow_and_ice": 0.0
+    },
+    "crops": {
+      "water": 0.0,
+      "trees": 0.1318,
+      "grass": 0.0,
+      "flooded_vegetation": 0.0,
+      "crops": 0.3808,
+      "shrub_and_scrub": 0.0,
+      "built": 0.2978,
+      "bare": 0.0,
+      "snow_and_ice": 0.0
+    },
+    "shrub_and_scrub": {
+      "water": 0.0,
+      "trees": 0.0,
+      "grass": 0.0,
+      "flooded_vegetation": 0.0,
+      "crops": 0.0,
+      "shrub_and_scrub": 0.0,
+      "built": 0.0,
+      "bare": 0.0,
+      "snow_and_ice": 0.0
+    },
+    "built": {
+      "water": 0.0,
+      "trees": 0.0,
+      "grass": 0.0,
+      "flooded_vegetation": 0.0,
+      "crops": 0.0,
+      "shrub_and_scrub": 0.0,
+      "built": 0.1738,
+      "bare": 0.0,
+      "snow_and_ice": 0.0
+    },
+    "bare": {
+      "water": 0.0,
+      "trees": 0.0081,
+      "grass": 0.0,
+      "flooded_vegetation": 0.0,
+      "crops": 0.0,
+      "shrub_and_scrub": 0.0,
+      "built": 0.0,
+      "bare": 0.2842,
+      "snow_and_ice": 0.0
+    },
+    "snow_and_ice": {
+      "water": 0.0,
+      "trees": 0.0,
+      "grass": 0.0,
+      "flooded_vegetation": 0.0,
+      "crops": 0.0,
+      "shrub_and_scrub": 0.0,
+      "built": 0.0,
+      "bare": 0.0,
+      "snow_and_ice": 0.0
+    }
+  },
+  "transition_matrix_ha": {
+    "water": {
+      "water": 20.8735,
+      "trees": 0.0,
+      "grass": 0.0,
+      "flooded_vegetation": 0.0,
+      "crops": 0.0,
+      "shrub_and_scrub": 0.0,
+      "built": 0.0,
+      "bare": 11.8649,
+      "snow_and_ice": 0.0
+    },
+    "trees": {
+      "water": 0.0,
+      "trees": 40.0381,
+      "grass": 0.0,
+      "flooded_vegetation": 0.0,
+      "crops": 0.0,
+      "shrub_and_scrub": 0.0,
+      "built": 35.3507,
+      "bare": 15.234,
+      "snow_and_ice": 0.0
+    },
+    "grass": {
+      "water": 0.0,
+      "trees": 0.0,
+      "grass": 13.1344,
+      "flooded_vegetation": 0.0,
+      "crops": 0.0,
+      "shrub_and_scrub": 0.0,
+      "built": 7.8367,
+      "bare": 3.3202,
+      "snow_and_ice": 0.0
+    },
+    "flooded_vegetation": {
+      "water": 0.0,
+      "trees": 0.0,
+      "grass": 0.0,
+      "flooded_vegetation": 0.0,
+      "crops": 0.0,
+      "shrub_and_scrub": 0.0,
+      "built": 0.0,
+      "bare": 0.0,
+      "snow_and_ice": 0.0
+    },
+    "crops": {
+      "water": 0.0,
+      "trees": 13.1833,
+      "grass": 0.0,
+      "flooded_vegetation": 0.0,
+      "crops": 38.085,
+      "shrub_and_scrub": 0.0,
+      "built": 29.7844,
+      "bare": 0.0,
+      "snow_and_ice": 0.0
+    },
+    "shrub_and_scrub": {
+      "water": 0.0,
+      "trees": 0.0,
+      "grass": 0.0,
+      "flooded_vegetation": 0.0,
+      "crops": 0.0,
+      "shrub_and_scrub": 0.0,
+      "built": 0.0,
+      "bare": 0.0,
+      "snow_and_ice": 0.0
+    },
+    "built": {
+      "water": 0.0,
+      "trees": 0.0,
+      "grass": 0.0,
+      "flooded_vegetation": 0.0,
+      "crops": 0.0,
+      "shrub_and_scrub": 0.0,
+      "built": 17.3824,
+      "bare": 0.0,
+      "snow_and_ice": 0.0
+    },
+    "bare": {
+      "water": 0.0,
+      "trees": 0.8056,
+      "grass": 0.0,
+      "flooded_vegetation": 0.0,
+      "crops": 0.0,
+      "shrub_and_scrub": 0.0,
+      "built": 0.0,
+      "bare": 28.4173,
+      "snow_and_ice": 0.0
+    },
+    "snow_and_ice": {
+      "water": 0.0,
+      "trees": 0.0,
+      "grass": 0.0,
+      "flooded_vegetation": 0.0,
+      "crops": 0.0,
+      "shrub_and_scrub": 0.0,
+      "built": 0.0,
+      "bare": 0.0,
+      "snow_and_ice": 0.0
+    }
+  },
+  "transition_matrix_pixels": {
+    "water": {
+      "water": 855,
+      "trees": 0,
+      "grass": 0,
+      "flooded_vegetation": 0,
+      "crops": 0,
+      "shrub_and_scrub": 0,
+      "built": 0,
+      "bare": 486,
+      "snow_and_ice": 0
+    },
+    "trees": {
+      "water": 0,
+      "trees": 1640,
+      "grass": 0,
+      "flooded_vegetation": 0,
+      "crops": 0,
+      "shrub_and_scrub": 0,
+      "built": 1448,
+      "bare": 624,
+      "snow_and_ice": 0
+    },
+    "grass": {
+      "water": 0,
+      "trees": 0,
+      "grass": 538,
+      "flooded_vegetation": 0,
+      "crops": 0,
+      "shrub_and_scrub": 0,
+      "built": 321,
+      "bare": 136,
+      "snow_and_ice": 0
+    },
+    "flooded_vegetation": {
+      "water": 0,
+      "trees": 0,
+      "grass": 0,
+      "flooded_vegetation": 0,
+      "crops": 0,
+      "shrub_and_scrub": 0,
+      "built": 0,
+      "bare": 0,
+      "snow_and_ice": 0
+    },
+    "crops": {
+      "water": 0,
+      "trees": 540,
+      "grass": 0,
+      "flooded_vegetation": 0,
+      "crops": 1560,
+      "shrub_and_scrub": 0,
+      "built": 1220,
+      "bare": 0,
+      "snow_and_ice": 0
+    },
+    "shrub_and_scrub": {
+      "water": 0,
+      "trees": 0,
+      "grass": 0,
+      "flooded_vegetation": 0,
+      "crops": 0,
+      "shrub_and_scrub": 0,
+      "built": 0,
+      "bare": 0,
+      "snow_and_ice": 0
+    },
+    "built": {
+      "water": 0,
+      "trees": 0,
+      "grass": 0,
+      "flooded_vegetation": 0,
+      "crops": 0,
+      "shrub_and_scrub": 0,
+      "built": 712,
+      "bare": 0,
+      "snow_and_ice": 0
+    },
+    "bare": {
+      "water": 0,
+      "trees": 33,
+      "grass": 0,
+      "flooded_vegetation": 0,
+      "crops": 0,
+      "shrub_and_scrub": 0,
+      "built": 0,
+      "bare": 1164,
+      "snow_and_ice": 0
+    },
+    "snow_and_ice": {
+      "water": 0,
+      "trees": 0,
+      "grass": 0,
+      "flooded_vegetation": 0,
+      "crops": 0,
+      "shrub_and_scrub": 0,
+      "built": 0,
+      "bare": 0,
+      "snow_and_ice": 0
+    }
+  },
+  "transition_matrix_pct": {
+    "water": {
+      "water": 7.58,
+      "trees": 0.0,
+      "grass": 0.0,
+      "flooded_vegetation": 0.0,
+      "crops": 0.0,
+      "shrub_and_scrub": 0.0,
+      "built": 0.0,
+      "bare": 4.31,
+      "snow_and_ice": 0.0
+    },
+    "trees": {
+      "water": 0.0,
+      "trees": 14.54,
+      "grass": 0.0,
+      "flooded_vegetation": 0.0,
+      "crops": 0.0,
+      "shrub_and_scrub": 0.0,
+      "built": 12.84,
+      "bare": 5.53,
+      "snow_and_ice": 0.0
+    },
+    "grass": {
+      "water": 0.0,
+      "trees": 0.0,
+      "grass": 4.77,
+      "flooded_vegetation": 0.0,
+      "crops": 0.0,
+      "shrub_and_scrub": 0.0,
+      "built": 2.85,
+      "bare": 1.21,
+      "snow_and_ice": 0.0
+    },
+    "flooded_vegetation": {
+      "water": 0.0,
+      "trees": 0.0,
+      "grass": 0.0,
+      "flooded_vegetation": 0.0,
+      "crops": 0.0,
+      "shrub_and_scrub": 0.0,
+      "built": 0.0,
+      "bare": 0.0,
+      "snow_and_ice": 0.0
+    },
+    "crops": {
+      "water": 0.0,
+      "trees": 4.79,
+      "grass": 0.0,
+      "flooded_vegetation": 0.0,
+      "crops": 13.83,
+      "shrub_and_scrub": 0.0,
+      "built": 10.82,
+      "bare": 0.0,
+      "snow_and_ice": 0.0
+    },
+    "shrub_and_scrub": {
+      "water": 0.0,
+      "trees": 0.0,
+      "grass": 0.0,
+      "flooded_vegetation": 0.0,
+      "crops": 0.0,
+      "shrub_and_scrub": 0.0,
+      "built": 0.0,
+      "bare": 0.0,
+      "snow_and_ice": 0.0
+    },
+    "built": {
+      "water": 0.0,
+      "trees": 0.0,
+      "grass": 0.0,
+      "flooded_vegetation": 0.0,
+      "crops": 0.0,
+      "shrub_and_scrub": 0.0,
+      "built": 6.31,
+      "bare": 0.0,
+      "snow_and_ice": 0.0
+    },
+    "bare": {
+      "water": 0.0,
+      "trees": 0.29,
+      "grass": 0.0,
+      "flooded_vegetation": 0.0,
+      "crops": 0.0,
+      "shrub_and_scrub": 0.0,
+      "built": 0.0,
+      "bare": 10.32,
+      "snow_and_ice": 0.0
+    },
+    "snow_and_ice": {
+      "water": 0.0,
+      "trees": 0.0,
+      "grass": 0.0,
+      "flooded_vegetation": 0.0,
+      "crops": 0.0,
+      "shrub_and_scrub": 0.0,
+      "built": 0.0,
+      "bare": 0.0,
+      "snow_and_ice": 0.0
+    }
+  },
+  "spectral_summary": {
+    "ndvi": {
+      "before": {
+        "mean": 0.4718,
+        "min": -0.9715,
+        "max": 0.9943,
+        "std": 0.3709,
+        "valid_count": 11277,
+        "histogram": {
+          "counts": [
+            21,
+            73,
+            240,
+            456,
+            414,
+            2011,
+            31,
+            2700,
+            3479,
+            1852
+          ],
+          "edges": [
+            -1.0,
+            -0.8,
+            -0.6,
+            -0.4,
+            -0.2,
+            0.0,
+            0.2,
+            0.4,
+            0.6,
+            0.8,
+            1.0
+          ]
+        }
+      },
+      "after": {
+        "mean": 0.2978,
+        "min": -0.9662,
+        "max": 0.9944,
+        "std": 0.341,
+        "valid_count": 11277,
+        "histogram": {
+          "counts": [
+            17,
+            41,
+            150,
+            288,
+            307,
+            6111,
+            53,
+            1293,
+            1939,
+            1078
+          ],
+          "edges": [
+            -1.0,
+            -0.8,
+            -0.6,
+            -0.4,
+            -0.2,
+            0.0,
+            0.2,
+            0.4,
+            0.6,
+            0.8,
+            1.0
+          ]
+        }
+      },
+      "difference": {
+        "mean": -0.1741,
+        "min": -1.1261,
+        "max": 1.0871,
+        "std": 0.3448,
+        "valid_count": 11277,
+        "histogram": {
+          "counts": [
+            183,
+            1857,
+            1619,
+            326,
+            3014,
+            3305,
+            667,
+            177,
+            106,
+            15
+          ],
+          "edges": [
+            -1.0,
+            -0.8,
+            -0.6,
+            -0.4,
+            -0.2,
+            0.0,
+            0.2,
+            0.4,
+            0.6,
+            0.8,
+            1.0
+          ]
+        }
+      }
+    },
+    "ndwi": {
+      "before": {
+        "mean": -0.4003,
+        "min": -0.8942,
+        "max": 0.9837,
+        "std": 0.4085,
+        "valid_count": 11277,
+        "histogram": {
+          "counts": [
+            168,
+            3931,
+            3911,
+            530,
+            1396,
+            3,
+            112,
+            659,
+            476,
+            91
+          ],
+          "edges": [
+            -1.0,
+            -0.8,
+            -0.6,
+            -0.4,
+            -0.2,
+            0.0,
+            0.2,
+            0.4,
+            0.6,
+            0.8,
+            1.0
+          ]
+        }
+      },
+      "after": {
+        "mean": -0.2879,
+        "min": -0.883,
+        "max": 0.9835,
+        "std": 0.3387,
+        "valid_count": 11277,
+        "histogram": {
+          "counts": [
+            122,
+            2296,
+            1888,
+            1395,
+            4721,
+            3,
+            103,
+            409,
+            287,
+            53
+          ],
+          "edges": [
+            -1.0,
+            -0.8,
+            -0.6,
+            -0.4,
+            -0.2,
+            0.0,
+            0.2,
+            0.4,
+            0.6,
+            0.8,
+            1.0
+          ]
+        }
+      }
+    },
+    "ndbi": {
+      "before": {
+        "mean": -0.1867,
+        "min": -0.9715,
+        "max": 0.9388,
+        "std": 0.2239,
+        "valid_count": 11277,
+        "histogram": {
+          "counts": [
+            122,
+            106,
+            1412,
+            3079,
+            4284,
+            1972,
+            250,
+            33,
+            10,
+            9
+          ],
+          "edges": [
+            -1.0,
+            -0.8,
+            -0.6,
+            -0.4,
+            -0.2,
+            0.0,
+            0.2,
+            0.4,
+            0.6,
+            0.8,
+            1.0
+          ]
+        }
+      },
+      "after": {
+        "mean": -0.0366,
+        "min": -0.9671,
+        "max": 0.9506,
+        "std": 0.2449,
+        "valid_count": 11277,
+        "histogram": {
+          "counts": [
+            63,
+            77,
+            828,
+            1851,
+            2124,
+            5593,
+            701,
+            27,
+            8,
+            5
+          ],
+          "edges": [
+            -1.0,
+            -0.8,
+            -0.6,
+            -0.4,
+            -0.2,
+            0.0,
+            0.2,
+            0.4,
+            0.6,
+            0.8,
+            1.0
+          ]
+        }
+      }
+    },
+    "mndwi": {
+      "before": {
+        "mean": -0.279,
+        "min": -0.795,
+        "max": 0.9855,
+        "std": 0.3749,
+        "valid_count": 11277,
+        "histogram": {
+          "counts": [
+            0,
+            185,
+            5232,
+            4516,
+            3,
+            0,
+            17,
+            314,
+            632,
+            378
+          ],
+          "edges": [
+            -1.0,
+            -0.8,
+            -0.6,
+            -0.4,
+            -0.2,
+            0.0,
+            0.2,
+            0.4,
+            0.6,
+            0.8,
+            1.0
+          ]
+        }
+      },
+      "after": {
+        "mean": -0.2854,
+        "min": -0.7619,
+        "max": 0.9857,
+        "std": 0.2965,
+        "valid_count": 11277,
+        "histogram": {
+          "counts": [
+            0,
+            129,
+            2869,
+            7421,
+            3,
+            0,
+            15,
+            213,
+            399,
+            228
+          ],
+          "edges": [
+            -1.0,
+            -0.8,
+            -0.6,
+            -0.4,
+            -0.2,
+            0.0,
+            0.2,
+            0.4,
+            0.6,
+            0.8,
+            1.0
+          ]
+        }
+      }
+    },
+    "bsi": {
+      "before": {
+        "mean": -0.1253,
+        "min": -0.6219,
+        "max": 0.3515,
+        "std": 0.1755,
+        "valid_count": 11277,
+        "histogram": {
+          "counts": [
+            0,
+            1,
+            196,
+            3933,
+            4917,
+            2142,
+            88,
+            0,
+            0,
+            0
+          ],
+          "edges": [
+            -1.0,
+            -0.8,
+            -0.6,
+            -0.4,
+            -0.2,
+            0.0,
+            0.2,
+            0.4,
+            0.6,
+            0.8,
+            1.0
+          ]
+        }
+      },
+      "after": {
+        "mean": -0.0042,
+        "min": -0.5713,
+        "max": 0.2986,
+        "std": 0.1955,
+        "valid_count": 11277,
+        "histogram": {
+          "counts": [
+            0,
+            0,
+            115,
+            2354,
+            2473,
+            6045,
+            290,
+            0,
+            0,
+            0
+          ],
+          "edges": [
+            -1.0,
+            -0.8,
+            -0.6,
+            -0.4,
+            -0.2,
+            0.0,
+            0.2,
+            0.4,
+            0.6,
+            0.8,
+            1.0
+          ]
+        }
+      }
+    }
+  },
+  "invariants": {
+    "valid_plus_excluded_equals_total": true,
+    "changed_plus_unchanged_equals_valid": true,
+    "matrix_total_equals_valid": true,
+    "raw_changed_pixels": 4697,
+    "filtered_changed_pixels": 4678,
+    "noise_filter_applied": true
+  },
+  "environmental_assessment": {
+    "mode": "simulated",
+    "location": "Araku Valley",
+    "observed_transformations": [
+      "Unique changed area: 1.1421 km^2 (114.21 ha) out of 2.7531 km^2 valid analyzed area.",
+      "Vegetation loss: 0.6006 km^2; Tree cover loss: 0.4922 km^2.",
+      "Urban/built-up expansion: 0.7097 km^2.",
+      "Water loss: 0.1167 km^2; Water gain: 0.0000 km^2."
+    ],
+    "potential_implications": [
+      "Increased impervious surface may alter local runoff and surface heat retention.",
+      "Vegetation reduction may reduce local shading, habitat connectivity, and canopy cover.",
+      "Reduced surface water extent may indicate seasonal variation, encroachment, or drying."
+    ],
+    "recommended_investigations": [
+      "Prioritize top-ranked change hotspots for high-resolution imagery or field verification.",
+      "Complete manual reference annotation to quantify actual classification precision and recall."
+    ],
+    "disclaimer": "Satellite-derived detections indicate potential land-cover changes and do not confirm illegal construction, exact carbon emissions, or exact biodiversity loss."
+  },
+  "summary": "Simulated analysis for Araku Valley (2022-2026) detected 1.1421 km^2 of unique land transformation across 2.7531 km^2 of valid analyzed area. Primary drivers include 0.7097 km^2 of urban expansion and 0.6006 km^2 of vegetation loss.",
+  "dataset_limitations": [
+    "Simulated mode uses synthetic pixel grids rather than live satellite scenes.",
+    "Do not interpret simulated outputs as real-world geographical evidence.",
+    "Dynamic World V1 is a pretrained external model, not independently labelled ground-truth reference data.",
+    "Model class probabilities are not measured classification accuracy; complete manual validation via labels.csv.",
+    "Resampling 20m SWIR bands (B11/B12) onto the output grid does not create new 10m spatial detail."
+  ]
+}

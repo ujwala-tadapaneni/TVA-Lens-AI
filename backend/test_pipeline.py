@@ -20,6 +20,9 @@ from services.spectral_indices import compute_bsi, compute_mndwi, compute_ndbi, 
 
 class FullPipelineOfflineTests(unittest.TestCase):
     def setUp(self) -> None:
+        main.config.DATA_MODE = "simulated"
+        main.config.GEMINI_API_KEY = ""
+        main.config.GEMINI_MODEL = ""
         self.client = TestClient(main.app)
         self.created_ids: list[str] = []
 
@@ -215,4 +218,3 @@ class FullPipelineOfflineTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
-

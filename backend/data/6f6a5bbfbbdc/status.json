@@ -1,0 +1,8 @@
+{
+  "analysis_id": "6f6a5bbfbbdc",
+  "status": "failed",
+  "stage": "Failed",
+  "progress": 100,
+  "mode": "earthengine",
+  "error": "No Dynamic World observations available for 2019-01-01 to 2019-04-01 (exclusive)."
+}

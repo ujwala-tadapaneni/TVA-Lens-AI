@@ -1,0 +1,29 @@
+{
+  "analysis_id": "0c5aa19e5d1f",
+  "grid_size": 128,
+  "pixel_area_km2": 0.00102097,
+  "resolution_approx_m": 31.95,
+  "crs": "EPSG:4326",
+  "bounds": {
+    "west": 83.319347,
+    "south": 17.798119,
+    "east": 83.360603,
+    "north": 17.832486
+  },
+  "alignment": {
+    "crs_matched": true,
+    "dimensions_matched": true,
+    "bounds_matched": true,
+    "affine_origin": [
+      83.319347,
+      17.832486
+    ],
+    "pixel_spacing_deg": [
+      0.00032231,
+      0.00026849
+    ],
+    "width": 128,
+    "height": 128,
+    "note": "Both periods are retrieved onto an identical EPSG:4326 grid via Earth Engine computePixels. Resampling 20m SWIR bands (B11/B12) to the output grid does not create new 10m spatial detail."
+  }
+}

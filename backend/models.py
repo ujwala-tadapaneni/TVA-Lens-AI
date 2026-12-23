@@ -132,8 +132,8 @@ class AnalyzeRequest(BaseModel):
     """Request payload for starting a land transformation analysis."""
 
     location: str = Field(..., min_length=1, max_length=120)
-    latitude: float = Field(..., ge=-90.0, le=90.0)
-    longitude: float = Field(..., ge=-180.0, le=180.0)
+    latitude: Optional[float] = Field(default=None, ge=-90.0, le=90.0)
+    longitude: Optional[float] = Field(default=None, ge=-180.0, le=180.0)
     start_year: int = Field(..., ge=MIN_YEAR, le=MAX_YEAR)
     end_year: int = Field(..., ge=MIN_YEAR, le=MAX_YEAR)
     radius_km: Optional[float] = Field(default=1.0)
@@ -141,6 +141,7 @@ class AnalyzeRequest(BaseModel):
     start_month: int = Field(default=1, ge=1, le=12)
     end_month: int = Field(default=4, ge=1, le=12)
     force_refresh: bool = False
+    latest_available: bool = False
 
     @model_validator(mode="after")
     def validate_business_rules(self) -> "AnalyzeRequest":
@@ -157,7 +158,15 @@ class AnalyzeRequest(BaseModel):
             validate_geojson_polygon(self.geometry, enforce_area_limit=True)
             if self.radius_km is None:
                 self.radius_km = 1.0
+            if self.latitude is None or self.longitude is None:
+                ring = self.geometry["coordinates"][0]
+                lons = [float(pt[0]) for pt in ring]
+                lats = [float(pt[1]) for pt in ring]
+                self.longitude = sum(lons) / len(lons)
+                self.latitude = sum(lats) / len(lats)
         else:
+            if self.latitude is None or self.longitude is None:
+                raise ValueError("latitude and longitude are required when geometry is not provided")
             if self.radius_km is None:
                 raise ValueError("radius_km is required when geometry is not provided")
             if not (MIN_RADIUS_KM <= self.radius_km <= MAX_RADIUS_KM):

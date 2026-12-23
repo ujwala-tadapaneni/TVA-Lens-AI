@@ -1,0 +1,39 @@
+{
+  "location": "Madhurawada",
+  "latitude": 17.819,
+  "longitude": 83.349,
+  "start_year": 2019,
+  "end_year": 2026,
+  "radius_km": 1.0,
+  "geometry": {
+    "type": "Polygon",
+    "coordinates": [
+      [
+        [
+          83.345,
+          17.815
+        ],
+        [
+          83.355,
+          17.815
+        ],
+        [
+          83.355,
+          17.825
+        ],
+        [
+          83.345,
+          17.825
+        ],
+        [
+          83.345,
+          17.815
+        ]
+      ]
+    ]
+  },
+  "start_month": 1,
+  "end_month": 4,
+  "force_refresh": false,
+  "latest_available": false
+}

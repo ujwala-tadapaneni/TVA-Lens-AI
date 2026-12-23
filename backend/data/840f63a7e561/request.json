@@ -1,0 +1,12 @@
+{
+  "location": "Visakhapatnam",
+  "latitude": 17.6868,
+  "longitude": 83.2185,
+  "start_year": 2022,
+  "end_year": 2026,
+  "radius_km": 1.0,
+  "geometry": null,
+  "start_month": 1,
+  "end_month": 4,
+  "force_refresh": false
+}

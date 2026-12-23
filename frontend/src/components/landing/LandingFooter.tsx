@@ -9,7 +9,7 @@ export function LandingFooter() {
           <div className="flex items-center gap-2.5">
             <BrandLogo className="size-8" />
             <span className="text-sm font-bold text-white">
-              TerraLens <span className="text-[#00E5A0]">AI</span>
+              TVA Lens <span className="text-[#00E5A0]">AI</span>
             </span>
           </div>
           <p className="max-w-sm text-xs leading-relaxed text-slate-400">

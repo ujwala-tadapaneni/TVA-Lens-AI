@@ -44,7 +44,16 @@ export function AppHeader() {
   const startYear = useTerraStore((s) => s.startYear);
   const endYear = useTerraStore((s) => s.endYear);
   const analysisStatus = useTerraStore((s) => s.analysisStatus);
+  const analysisId = useTerraStore((s) => s.analysisId);
   const isMock = terraApi.isMockMode();
+  const routeWithAnalysis = (href: string) =>
+    analysisId &&
+    (href === "/comparison" ||
+      href === "/dashboard" ||
+      href === "/validation" ||
+      href === "/reports")
+      ? `${href}?analysisId=${encodeURIComponent(analysisId)}`
+      : href;
 
   return (
     <header className="no-print sticky top-0 z-40 h-14 w-full border-b border-[#203047] bg-[#060B14]/90 backdrop-blur-md">
@@ -55,7 +64,7 @@ export function AppHeader() {
             <BrandLogo className="size-8 transition-transform group-hover:scale-105" />
             <div className="flex flex-col leading-none">
               <span className="text-sm font-semibold tracking-tight text-white">
-                TerraLens <span className="text-[#00E5A0]">AI</span>
+                TVA Lens <span className="text-[#00E5A0]">AI</span>
               </span>
               <span className="text-[10px] font-medium tracking-wider text-slate-400 uppercase">
                 TVA Lens GIS
@@ -73,7 +82,7 @@ export function AppHeader() {
               return (
                 <Link
                   key={route.href}
-                  href={route.href}
+                  href={routeWithAnalysis(route.href)}
                   className={cn(
                     "inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition-all",
                     isActive
@@ -161,7 +170,7 @@ export function AppHeader() {
                   return (
                     <Link
                       key={route.href}
-                      href={route.href}
+                      href={routeWithAnalysis(route.href)}
                       onClick={() => setMobileMenuOpen(false)}
                       className={cn(
                         "flex items-center gap-2.5 rounded-lg px-3 py-2.5 text-sm font-medium",

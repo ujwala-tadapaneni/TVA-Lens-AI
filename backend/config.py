@@ -58,7 +58,7 @@ def parse_data_mode(value: str | None) -> str:
     return mode
 
 
-APP_NAME = os.getenv("APP_NAME", "TerraLens AI").strip() or "TerraLens AI"
+APP_NAME = os.getenv("APP_NAME", "TVA Lens AI").strip() or "TVA Lens AI"
 APP_ENV = os.getenv("APP_ENV", "development").strip().lower() or "development"
 HOST = os.getenv("HOST", "127.0.0.1").strip() or "127.0.0.1"
 PORT = parse_positive_int(os.getenv("PORT"), default=8000, name="PORT")

@@ -164,6 +164,12 @@
   box-shadow: 0 10px 25px rgba(0, 0, 0, 0.45) !important;
 }
 
+.maplibregl-map,
+.maplibregl-canvas-container,
+.maplibregl-canvas {
+  background-color: #000000;
+}
+
 .maplibregl-ctrl-group button {
   background-color: transparent !important;
   color: #e2e8f0 !important;
@@ -185,6 +191,16 @@
   font-size: 11px !important;
   padding: 2px 6px !important;
   border-radius: 4px;
+}
+
+.maplibregl-ctrl-attrib {
+  background: rgba(11, 18, 32, 0.9) !important;
+  color: #cbd5e1 !important;
+  font-size: 10px !important;
+}
+
+.maplibregl-ctrl-attrib a {
+  color: #00c8ff !important;
 }
 
 .maplibregl-popup-content {

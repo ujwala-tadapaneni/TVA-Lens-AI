@@ -8,6 +8,7 @@ import shutil
 import time
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 import numpy as np
 from fastapi.testclient import TestClient
@@ -22,6 +23,9 @@ class TerraLensBackendTests(unittest.TestCase):
     """Comprehensive backend test suite for Mission 01."""
 
     def setUp(self) -> None:
+        main.config.DATA_MODE = "simulated"
+        main.config.GEMINI_API_KEY = ""
+        main.config.GEMINI_MODEL = ""
         self.client = TestClient(main.app)
         self.created_ids: list[str] = []
 
@@ -43,6 +47,38 @@ class TerraLensBackendTests(unittest.TestCase):
                 self.fail(f"Analysis failed unexpectedly: {body}")
             time.sleep(0.05)
         self.fail(f"Analysis {analysis_id} timed out")
+
+    def test_sentinel2_map_tile_endpoint(self) -> None:
+        tile_bytes = b"\x89PNG\r\n\x1a\nmock-tile"
+        with patch(
+            "main.ee_service.get_sentinel2_map_tile",
+            return_value=tile_bytes,
+        ) as get_tile:
+            response = self.client.get("/api/satellite/tiles/9/374/230.png")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.content, tile_bytes)
+        self.assertEqual(response.headers["content-type"], "image/png")
+        self.assertEqual(response.headers["cache-control"], "public, max-age=900")
+        get_tile.assert_called_once_with(9, 374, 230)
+
+        self.assertEqual(
+            self.client.get("/api/satellite/tiles/9/512/230.png").status_code,
+            404,
+        )
+
+    def test_sentinel2_map_tile_unavailable_response(self) -> None:
+        with patch(
+            "main.ee_service.get_sentinel2_map_tile",
+            side_effect=main.ee_service.SatelliteTileError("Earth Engine unavailable"),
+        ):
+            response = self.client.get("/api/satellite/tiles/9/374/230.png")
+
+        self.assertEqual(response.status_code, 503)
+        self.assertEqual(
+            response.json()["detail"],
+            "Satellite imagery is temporarily unavailable.",
+        )
 
     # ------------------------------------------------------------------
     # Core Test 1: Invalid request handling
@@ -306,4 +342,3 @@ class TerraLensBackendTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
-

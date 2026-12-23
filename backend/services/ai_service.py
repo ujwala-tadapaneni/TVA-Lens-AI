@@ -97,7 +97,7 @@ def answer_question(analysis_id: str, message: str) -> dict[str, Any]:
                 "limitations": results.get("dataset_limitations", []),
             }
             system_prompt = (
-                "You are TerraLens AI's grounded environmental analysis assistant. "
+                "You are TVA Lens AI's grounded environmental analysis assistant. "
                 "Answer ONLY from the provided measured JSON context. Never invent numbers, "
                 "never claim illegal construction, and always mention the data mode."
             )
@@ -127,4 +127,3 @@ def answer_question(analysis_id: str, message: str) -> dict[str, Any]:
             "urban_expansion_km2": m["urban_expansion_km2"],
         },
     }
-

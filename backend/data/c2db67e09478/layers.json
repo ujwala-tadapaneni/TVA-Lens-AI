@@ -1,0 +1,228 @@
+{
+  "analysis_id": "c2db67e09478",
+  "mode": "simulated",
+  "bounds": {
+    "west": 83.340564,
+    "south": 17.811017,
+    "east": 83.359436,
+    "north": 17.828983
+  },
+  "bbox": [
+    83.340564,
+    17.811017,
+    83.359436,
+    17.828983
+  ],
+  "maplibre_coordinates": [
+    [
+      83.340564,
+      17.828983
+    ],
+    [
+      83.359436,
+      17.828983
+    ],
+    [
+      83.359436,
+      17.811017
+    ],
+    [
+      83.340564,
+      17.811017
+    ]
+  ],
+  "layers": {
+    "before": {
+      "type": "before",
+      "label": "Before satellite image",
+      "filename": "before.png",
+      "url": "/outputs/c2db67e09478/before.png",
+      "color": null,
+      "area_km2": null
+    },
+    "after": {
+      "type": "after",
+      "label": "After satellite image",
+      "filename": "after.png",
+      "url": "/outputs/c2db67e09478/after.png",
+      "color": null,
+      "area_km2": null
+    },
+    "before_classes": {
+      "type": "before_classes",
+      "label": "Before land cover classes",
+      "filename": "before_classes.png",
+      "url": "/outputs/c2db67e09478/before_classes.png",
+      "color": null,
+      "area_km2": null
+    },
+    "after_classes": {
+      "type": "after_classes",
+      "label": "After land cover classes",
+      "filename": "after_classes.png",
+      "url": "/outputs/c2db67e09478/after_classes.png",
+      "color": null,
+      "area_km2": null
+    },
+    "before_ndvi": {
+      "type": "before_ndvi",
+      "label": "Before NDVI",
+      "filename": "before_ndvi.png",
+      "url": "/outputs/c2db67e09478/before_ndvi.png",
+      "color": null,
+      "area_km2": null
+    },
+    "after_ndvi": {
+      "type": "after_ndvi",
+      "label": "After NDVI",
+      "filename": "after_ndvi.png",
+      "url": "/outputs/c2db67e09478/after_ndvi.png",
+      "color": null,
+      "area_km2": null
+    },
+    "ndvi_difference": {
+      "type": "ndvi_difference",
+      "label": "NDVI difference",
+      "filename": "ndvi_difference.png",
+      "url": "/outputs/c2db67e09478/ndvi_difference.png",
+      "color": null,
+      "area_km2": null
+    },
+    "before_ndwi": {
+      "type": "before_ndwi",
+      "label": "Before NDWI",
+      "filename": "before_ndwi.png",
+      "url": "/outputs/c2db67e09478/before_ndwi.png",
+      "color": null,
+      "area_km2": null
+    },
+    "after_ndwi": {
+      "type": "after_ndwi",
+      "label": "After NDWI",
+      "filename": "after_ndwi.png",
+      "url": "/outputs/c2db67e09478/after_ndwi.png",
+      "color": null,
+      "area_km2": null
+    },
+    "before_ndbi": {
+      "type": "before_ndbi",
+      "label": "Before NDBI",
+      "filename": "before_ndbi.png",
+      "url": "/outputs/c2db67e09478/before_ndbi.png",
+      "color": null,
+      "area_km2": null
+    },
+    "after_ndbi": {
+      "type": "after_ndbi",
+      "label": "After NDBI",
+      "filename": "after_ndbi.png",
+      "url": "/outputs/c2db67e09478/after_ndbi.png",
+      "color": null,
+      "area_km2": null
+    },
+    "vegetation_loss": {
+      "type": "vegetation_loss",
+      "label": "Vegetation loss",
+      "filename": "vegetation_loss.png",
+      "url": "/outputs/c2db67e09478/vegetation_loss.png",
+      "color": "#EF4444",
+      "area_km2": 1.0713
+    },
+    "vegetation_gain": {
+      "type": "vegetation_gain",
+      "label": "Vegetation gain",
+      "filename": "vegetation_gain.png",
+      "url": "/outputs/c2db67e09478/vegetation_gain.png",
+      "color": "#22C55E",
+      "area_km2": 0.0295
+    },
+    "urban_expansion": {
+      "type": "urban_expansion",
+      "label": "Urban expansion",
+      "filename": "urban_expansion.png",
+      "url": "/outputs/c2db67e09478/urban_expansion.png",
+      "color": "#F97316",
+      "area_km2": 0.9434
+    },
+    "water_loss": {
+      "type": "water_loss",
+      "label": "Water loss",
+      "filename": "water_loss.png",
+      "url": "/outputs/c2db67e09478/water_loss.png",
+      "color": "#EAB308",
+      "area_km2": 0.1143
+    },
+    "water_gain": {
+      "type": "water_gain",
+      "label": "Water gain",
+      "filename": "water_gain.png",
+      "url": "/outputs/c2db67e09478/water_gain.png",
+      "color": "#0EA5E9",
+      "area_km2": 0.0
+    },
+    "agricultural_loss": {
+      "type": "agricultural_loss",
+      "label": "Agricultural loss",
+      "filename": "agricultural_loss.png",
+      "url": "/outputs/c2db67e09478/agricultural_loss.png",
+      "color": "#A855F7",
+      "area_km2": 0.1086
+    },
+    "agricultural_gain": {
+      "type": "agricultural_gain",
+      "label": "Agricultural gain",
+      "filename": "agricultural_gain.png",
+      "url": "/outputs/c2db67e09478/agricultural_gain.png",
+      "color": "#10B981",
+      "area_km2": 0.0
+    },
+    "bare_change": {
+      "type": "bare_change",
+      "label": "Bare land change",
+      "filename": "bare_change.png",
+      "url": "/outputs/c2db67e09478/bare_change.png",
+      "color": "#B08968",
+      "area_km2": 0.3406
+    },
+    "bare_ground_changes": {
+      "type": "bare_ground_changes",
+      "label": "Bare ground changes",
+      "filename": "bare_ground_changes.png",
+      "url": "/outputs/c2db67e09478/bare_ground_changes.png",
+      "color": "#B08968",
+      "area_km2": 0.3406
+    },
+    "tree_loss": {
+      "type": "tree_loss",
+      "label": "Tree cover loss",
+      "filename": "tree_loss.png",
+      "url": "/outputs/c2db67e09478/tree_loss.png",
+      "color": "#DC2626",
+      "area_km2": 0.9087
+    },
+    "tree_gain": {
+      "type": "tree_gain",
+      "label": "Tree cover gain",
+      "filename": "tree_gain.png",
+      "url": "/outputs/c2db67e09478/tree_gain.png",
+      "color": "#16A34A",
+      "area_km2": 0.0295
+    },
+    "changed": {
+      "type": "changed",
+      "label": "Total changes",
+      "filename": "changed.png",
+      "url": "/outputs/c2db67e09478/changed.png",
+      "color": "#EF4444",
+      "area_km2": 1.304
+    },
+    "uncertain": {
+      "type": "uncertain",
+      "label": "Uncertain regions",
+      "filename": "uncertain.png",
+      "url": "/outputs/c2db67e09478/uncertain.png",
+      "color": "#94A3B8",
+      "area_km2": 0.0789
+    }
+  }
+}

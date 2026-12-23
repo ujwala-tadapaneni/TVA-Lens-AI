@@ -11,17 +11,20 @@ import {
 } from "@/lib/mockData";
 import type {
   AnalysisResult,
+  AnalysisStatus,
   AnalysisStatusResponse,
   AnalyzeRequestPayload,
   GeoLocation,
   HealthResponse,
   LayerConfig,
+  LandCoverCategory,
+  LandCoverClass,
   PixelInspectionResult,
   ReportPayload,
   ValidationMetrics,
 } from "@/types";
 
-const USE_MOCK = process.env.NEXT_PUBLIC_USE_MOCK !== "false";
+const USE_MOCK = process.env.NEXT_PUBLIC_USE_MOCK === "true";
 
 const apiClient = axios.create({
   baseURL: process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000",
@@ -31,7 +34,486 @@ const apiClient = axios.create({
   },
 });
 
+apiClient.interceptors.response.use(
+  (response) => response,
+  (error: unknown) => {
+    if (axios.isAxiosError(error)) {
+      const status = error.response?.status;
+      if (status === 422) {
+        const detail = error.response?.data?.detail;
+        if (Array.isArray(detail)) {
+          const messages = detail.map((item: { loc?: unknown[]; msg?: string }) => {
+            const loc = Array.isArray(item.loc) ? item.loc[item.loc.length - 1] : null;
+            const field = typeof loc === "string" ? loc : "request";
+            return `${field}: ${item.msg ?? "invalid value"}`;
+          });
+          return Promise.reject(new Error(messages.join("; ")));
+        }
+        if (typeof detail === "string") return Promise.reject(new Error(detail));
+      }
+      if (status === 429) return Promise.reject(new Error("Analysis capacity is full. Please retry shortly."));
+      if (status === 409) return Promise.reject(new Error("Analysis is still processing or could not be completed."));
+    }
+    if (error instanceof Error) return Promise.reject(error);
+    return Promise.reject(new Error("Unable to reach the TVA Lens AI backend."));
+  }
+);
+
 const delay = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+const API_BASE_URL = (
+  process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000"
+).replace(/\/$/, "");
+
+type RawClassStat = {
+  area_km2?: number;
+  percentage?: number;
+  share_pct?: number;
+};
+
+type RawBackendResult = {
+  analysis_id: string;
+  location: string;
+  latitude: number;
+  longitude: number;
+  start_year: number;
+  end_year: number;
+  radius_km: number;
+  generated_at: string;
+  source: string;
+  changed_area_km2?: number;
+  valid_area_km2?: number;
+  vegetation_loss_km2?: number;
+  vegetation_gain_km2?: number;
+  urban_expansion_km2?: number;
+  water_loss_km2?: number;
+  water_gain_km2?: number;
+  agricultural_loss_km2?: number;
+  total_area_km2?: number;
+  valid_percent?: number;
+  metrics?: Record<string, number | null>;
+  land_cover_distribution?: {
+    before?: Record<string, RawClassStat>;
+    after?: Record<string, RawClassStat>;
+  };
+  land_cover_before?: Record<string, RawClassStat>;
+  land_cover_after?: Record<string, RawClassStat>;
+  transformation_matrix?: Record<string, Record<string, number>>;
+  transition_matrix_km2?: Record<string, Record<string, number>>;
+  specific_transitions_km2?: Record<string, number>;
+  net_change?: Record<string, { percent_change?: number | null }>;
+  summary: string;
+  mode?: string;
+  dataset_limitations?: string[];
+  limitations?: string[];
+  latest_available?: boolean;
+  before_period?: { start_date: string; end_date_exclusive: string };
+  after_period?: { start_date: string; end_date_exclusive: string; s2_scene_count?: number };
+};
+
+type RawBackendLayers = {
+  bounds?: {
+    west: number;
+    south: number;
+    east: number;
+    north: number;
+  };
+  layers?: Record<string, { url?: string }>;
+};
+
+type RawBackendMetadata = {
+  resolution_approx_m?: number;
+  before_period?: { start_date?: string };
+  after_period?: { start_date?: string };
+};
+
+type RawBackendHotspots = {
+  hotspots?: Array<{
+    hotspot_id: string;
+    center_lat: number;
+    center_lon: number;
+    dominant_change: string;
+    changed_area_km2: number;
+    rank: number;
+    severity: string;
+    bounds?: { west: number; south: number; east: number; north: number };
+    geometry?: GeoJSON.Polygon;
+    changed_percent?: number;
+    confidence?: number;
+    ndvi_delta?: number;
+    vegetation_loss_km2?: number;
+    urban_expansion_km2?: number;
+    water_loss_km2?: number;
+    agricultural_loss_km2?: number;
+    total_area_km2?: number;
+  }>;
+};
+
+const CLASS_INFO: Record<
+  LandCoverCategory,
+  { label: string; logicalClass: LandCoverClass; color: string }
+> = {
+  water: { label: "Water", logicalClass: "water", color: "#00C8FF" },
+  trees: { label: "Trees", logicalClass: "vegetation", color: "#00E5A0" },
+  grass: { label: "Grass", logicalClass: "vegetation", color: "#22C55E" },
+  flooded_vegetation: {
+    label: "Flooded vegetation",
+    logicalClass: "vegetation",
+    color: "#14B8A6",
+  },
+  crops: { label: "Crops", logicalClass: "agriculture", color: "#F59E0B" },
+  shrub_and_scrub: {
+    label: "Shrub & scrub",
+    logicalClass: "vegetation",
+    color: "#84CC16",
+  },
+  built: { label: "Built-up", logicalClass: "urban", color: "#EF4444" },
+  bare: { label: "Bare ground", logicalClass: "barren", color: "#94A3B8" },
+  snow_and_ice: {
+    label: "Snow & ice",
+    logicalClass: "barren",
+    color: "#E2E8F0",
+  },
+};
+
+const LAND_COVER_CATEGORIES = Object.keys(CLASS_INFO) as LandCoverCategory[];
+
+function isLandCoverCategory(value: string): value is LandCoverCategory {
+  return Object.prototype.hasOwnProperty.call(CLASS_INFO, value);
+}
+
+function hotspotClasses(change: string): {
+  fromClass: LandCoverClass | null;
+  toClass: LandCoverClass | null;
+} {
+  const normalize = (value: string): LandCoverClass | null => {
+    if (value.includes("vegetation") || value === "trees" || value === "grass") {
+      return "vegetation";
+    }
+    if (value.includes("urban") || value === "built") return "urban";
+    if (value.includes("water")) return "water";
+    if (value.includes("agricultur") || value === "crops") return "agriculture";
+    if (value.includes("bare") || value.includes("barren")) return "barren";
+    return null;
+  };
+  const [from, to] = change.toLowerCase().split("_to_");
+  if (to) return { fromClass: normalize(from), toClass: normalize(to) };
+  if (change.toLowerCase().endsWith("_loss")) {
+    return { fromClass: normalize(change), toClass: null };
+  }
+  if (change.toLowerCase().endsWith("_gain")) {
+    return { fromClass: null, toClass: normalize(change) };
+  }
+  return { fromClass: null, toClass: null };
+}
+
+function mapLiveResult(
+  raw: RawBackendResult,
+  hotspots: RawBackendHotspots,
+  layers: RawBackendLayers,
+  metadata: RawBackendMetadata,
+  payload?: AnalyzeRequestPayload
+): AnalysisResult {
+  const matchingLocation = PRESET_LOCATIONS.find((item) =>
+    Math.abs(item.latitude - raw.latitude) < 0.01 &&
+    Math.abs(item.longitude - raw.longitude) < 0.01
+  );
+  const location: GeoLocation = matchingLocation ?? {
+    id: payload?.locationId ?? raw.location.toLowerCase().replace(/[^a-z0-9]+/g, "-"),
+    name: raw.location,
+    region: "Custom AOI",
+    country: "India",
+    latitude: raw.latitude,
+    longitude: raw.longitude,
+    zoom: 11,
+    description: "Custom satellite analysis area",
+    biome: "Selected area",
+  };
+  const before = raw.land_cover_before ?? raw.land_cover_distribution?.before ?? {};
+  const after = raw.land_cover_after ?? raw.land_cover_distribution?.after ?? {};
+  const metric = (key: string, fallback?: number): number | null => {
+    const value = raw.metrics?.[key] ?? fallback;
+    return typeof value === "number" && Number.isFinite(value) ? value : null;
+  };
+  const areaFor = (distribution: Record<string, RawClassStat>, category: string) =>
+    distribution[category]?.area_km2 ?? 0;
+  const sumArea = (distribution: Record<string, RawClassStat>, categories: string[]) =>
+    categories.reduce((sum, category) => sum + areaFor(distribution, category), 0);
+  const baselineArea = (category: string) => areaFor(before, category);
+  const percentOfBaseline = (change: number | null, base: number) =>
+    change === null || base <= 0 ? null : (change / base) * 100;
+  const totalArea = metric("total_area_km2", raw.total_area_km2);
+  const validArea = metric(
+    "valid_analyzed_area_km2",
+    metric("valid_area_km2", raw.valid_area_km2) ?? undefined
+  );
+  const changedArea = metric("changed_area_km2", raw.changed_area_km2);
+  const vegetationLoss = metric("vegetation_loss_km2", raw.vegetation_loss_km2);
+  const vegetationGain = metric("vegetation_gain_km2", raw.vegetation_gain_km2);
+  const urbanExpansion = metric("urban_expansion_km2", raw.urban_expansion_km2);
+  const waterLoss = metric("water_loss_km2", raw.water_loss_km2);
+  const waterGain = metric("water_gain_km2", raw.water_gain_km2);
+  const agricultureLoss = metric("agricultural_loss_km2", raw.agricultural_loss_km2);
+  const agricultureGain = metric("agricultural_gain_km2");
+  const changedPct =
+    changedArea !== null && validArea !== null && validArea > 0
+      ? (changedArea / validArea) * 100
+      : null;
+  const layerUrl = (name: string) => {
+    const url = layers.layers?.[name]?.url;
+    return url ? new URL(url, API_BASE_URL).toString() : "";
+  };
+  const mapDistribution = (distribution: Record<string, RawClassStat>) =>
+    LAND_COVER_CATEGORIES.map((category) => {
+      const info = CLASS_INFO[category];
+      const stat = distribution[category];
+      const area = stat?.area_km2 ?? 0;
+      const beforeArea = before[category]?.area_km2 ?? 0;
+      const delta = raw.net_change?.[category]?.percent_change;
+      const pctChange =
+        typeof delta === "number"
+          ? delta
+          : beforeArea > 0
+            ? ((area - beforeArea) / beforeArea) * 100
+            : null;
+      const share =
+        stat?.percentage ??
+        stat?.share_pct ??
+        (validArea && validArea > 0 ? (area / validArea) * 100 : 0);
+      return {
+        key: info.logicalClass,
+        category,
+        label: info.label,
+        areaSqKm: area,
+        beforeAreaSqKm: beforeArea,
+        sharePct: share,
+        changePct: pctChange,
+        color: info.color,
+      };
+    });
+
+  const changeHotspots = (hotspots.hotspots ?? []).map((hotspot) => ({
+    id: hotspot.hotspot_id,
+    zoneName: hotspot.dominant_change,
+    coordinates: [hotspot.center_lon, hotspot.center_lat] as [number, number],
+    transitionType: hotspot.dominant_change.replaceAll("_", " "),
+    ...hotspotClasses(hotspot.dominant_change),
+    areaSqKm: hotspot.changed_area_km2,
+    severity:
+      hotspot.severity.toLowerCase() === "critical"
+        ? ("Critical" as const)
+        : hotspot.severity.toLowerCase() === "high"
+          ? ("High" as const)
+          : hotspot.severity.toLowerCase() === "medium" ||
+              hotspot.severity.toLowerCase() === "moderate"
+            ? ("Moderate" as const)
+            : ("Low" as const),
+    confidence:
+      typeof hotspot.confidence === "number" ? hotspot.confidence : null,
+    ndviDelta:
+      typeof hotspot.ndvi_delta === "number" ? hotspot.ndvi_delta : null,
+    detectedYear: raw.end_year,
+    summary: `${hotspot.dominant_change.replaceAll("_", " ")} detected across ${hotspot.changed_area_km2.toFixed(4)} km².`,
+  }));
+
+  const toAnnualPoint = (year: number, distribution: Record<string, RawClassStat>) => {
+    return {
+      year,
+      vegetation: sumArea(distribution, [
+        "trees",
+        "grass",
+        "flooded_vegetation",
+        "shrub_and_scrub",
+      ]),
+      urban: areaFor(distribution, "built"),
+      water: areaFor(distribution, "water"),
+      agriculture: areaFor(distribution, "crops"),
+      barren: areaFor(distribution, "bare") + areaFor(distribution, "snow_and_ice"),
+      ndviMean: null,
+      ndbiMean: null,
+    };
+  };
+
+  const transitionMatrix: AnalysisResult["transitionMatrix"] = [];
+  const rawMatrix = raw.transition_matrix_km2 ?? raw.transformation_matrix ?? {};
+  for (const [fromCategory, destinations] of Object.entries(rawMatrix)) {
+    if (!isLandCoverCategory(fromCategory)) continue;
+    const grouped = {
+      vegetation:
+        (destinations.trees ?? 0) +
+        (destinations.grass ?? 0) +
+        (destinations.flooded_vegetation ?? 0) +
+        (destinations.shrub_and_scrub ?? 0),
+      urban: destinations.built ?? 0,
+      water: destinations.water ?? 0,
+      agriculture: destinations.crops ?? 0,
+      barren: (destinations.bare ?? 0) + (destinations.snow_and_ice ?? 0),
+    };
+    transitionMatrix.push({
+      from: CLASS_INFO[fromCategory].logicalClass,
+      fromCategory,
+      fromLabel: CLASS_INFO[fromCategory].label,
+      ...grouped,
+      toValues: Object.fromEntries(
+        Object.entries(destinations).filter(([category]) =>
+          isLandCoverCategory(category)
+        )
+      ) as Partial<Record<LandCoverCategory, number>>,
+    });
+  }
+
+  const hotspotFeatures = (hotspots.hotspots ?? [])
+    .filter((hotspot) => hotspot.geometry?.coordinates)
+    .map((hotspot) => ({
+      type: "Feature" as const,
+      id: hotspot.hotspot_id,
+      properties: {
+        rank: hotspot.rank,
+        severity: hotspot.severity,
+        changedPercent: hotspot.changed_percent ?? null,
+      },
+      geometry: hotspot.geometry as GeoJSON.Polygon,
+    }));
+  const changePolygons: GeoJSON.FeatureCollection<GeoJSON.Polygon> = {
+    type: "FeatureCollection",
+    features: hotspotFeatures,
+  };
+  const urbanPolygons: GeoJSON.FeatureCollection<GeoJSON.Polygon> = {
+    type: "FeatureCollection",
+    features: hotspotFeatures.filter((_, index) => {
+      const hotspot = (hotspots.hotspots ?? [])[index];
+      return Boolean(hotspot && (hotspot.urban_expansion_km2 ?? 0) > 0);
+    }),
+  };
+  const waterPolygons: GeoJSON.FeatureCollection<GeoJSON.Polygon> = {
+    type: "FeatureCollection",
+    features: hotspotFeatures.filter((_, index) => {
+      const hotspot = (hotspots.hotspots ?? [])[index];
+      return Boolean(hotspot && (hotspot.water_loss_km2 ?? 0) > 0);
+    }),
+  };
+  const ndviGrid: GeoJSON.FeatureCollection<GeoJSON.Polygon> = {
+    type: "FeatureCollection",
+    features: [],
+  };
+
+  const beforeDate =
+    metadata.before_period?.start_date ?? raw.before_period?.start_date ?? null;
+  const afterDate =
+    metadata.after_period?.start_date ?? raw.after_period?.start_date ?? null;
+  const validCoverage =
+    metric("valid_coverage_pct", raw.valid_percent) ??
+    (totalArea && validArea !== null && totalArea > 0
+      ? (validArea / totalArea) * 100
+      : null);
+
+  return {
+    analysisId: raw.analysis_id,
+    location,
+    startYear: raw.start_year,
+    endYear: raw.end_year,
+    radiusKm: raw.radius_km,
+    polygonAreaSqKm: payload?.aoiGeoJson ? validArea : null,
+    satelliteSource: raw.latest_available
+      ? `${raw.source || "Google Earth Engine"} — latest window ${afterDate ?? ""} to ${raw.after_period?.end_date_exclusive ?? ""}`
+      : raw.source || "Google Earth Engine",
+    cloudCoverPct: null,
+    resolutionMeters: metadata.resolution_approx_m ?? 10,
+    generatedAt: raw.generated_at,
+    metrics: {
+      totalAreaSqKm: totalArea ?? 0,
+      validAreaSqKm: validArea,
+      validCoveragePct: validCoverage,
+      unchangedAreaSqKm: metric("unchanged_area_km2"),
+      changedAreaSqKm: changedArea ?? 0,
+      changedAreaPct: changedPct,
+      vegetationLossSqKm: vegetationLoss ?? 0,
+      vegetationGainSqKm: vegetationGain,
+      vegetationLossPct: percentOfBaseline(
+        vegetationLoss,
+        sumArea(before, ["trees", "grass", "flooded_vegetation", "shrub_and_scrub"])
+      ),
+      urbanExpansionSqKm: urbanExpansion ?? 0,
+      urbanExpansionPct: percentOfBaseline(urbanExpansion, baselineArea("built")),
+      waterLossSqKm: waterLoss ?? 0,
+      waterGainSqKm: waterGain,
+      waterLossPct: percentOfBaseline(waterLoss, baselineArea("water")),
+      agricultureLossSqKm: agricultureLoss ?? 0,
+      agricultureGainSqKm: agricultureGain,
+      agricultureLossPct: percentOfBaseline(agricultureLoss, baselineArea("crops")),
+      bareChangeSqKm: metric("bare_change_km2", metric("bare_ground_changes_km2") ?? undefined),
+      uncertainAreaSqKm: metric("uncertain_area_km2"),
+    },
+    classDistribution: mapDistribution(after),
+    transitionCategories: LAND_COVER_CATEGORIES,
+    annualTrend: [
+      toAnnualPoint(raw.start_year, before),
+      toAnnualPoint(raw.end_year, after),
+    ],
+    transitionMatrix,
+    hotspots: changeHotspots,
+    overlays: {
+      changePolygons,
+      urbanPolygons,
+      waterPolygons,
+      ndviGrid,
+    },
+    aiNarrative: raw.summary,
+    dataMode: raw.mode,
+    limitations: raw.dataset_limitations ?? raw.limitations ?? [],
+    observationDates: { before: beforeDate, after: afterDate },
+    imageBounds: layers.bounds ?? null,
+    comparisonAssets: {
+      beforeImageUrl: layerUrl("before"),
+      afterImageUrl: layerUrl("after"),
+      ndviBeforeUrl: layerUrl("before_ndvi"),
+      ndviAfterUrl: layerUrl("after_ndvi"),
+      ndwiBeforeUrl: layerUrl("before_ndwi"),
+      ndwiAfterUrl: layerUrl("after_ndwi"),
+      ndbiBeforeUrl: layerUrl("before_ndbi"),
+      ndbiAfterUrl: layerUrl("after_ndbi"),
+      classesBeforeUrl: layerUrl("before_classes"),
+      classesAfterUrl: layerUrl("after_classes"),
+      changeOverlayUrl: layerUrl("changed"),
+    },
+  };
+}
+
+async function loadLiveAnalysis(
+  analysisId: string,
+  payload?: AnalyzeRequestPayload
+): Promise<AnalysisResult> {
+  const [resultsResponse, hotspotsResponse, layersResponse, metadataResponse] =
+    await Promise.all([
+      apiClient.get<RawBackendResult>(`/api/results/${analysisId}`),
+      apiClient.get<RawBackendHotspots>(`/api/hotspots/${analysisId}`),
+      apiClient.get<RawBackendLayers>(`/api/layers/${analysisId}`),
+      apiClient.get<RawBackendMetadata>(`/api/metadata/${analysisId}`),
+    ]);
+
+  const result = mapLiveResult(
+    resultsResponse.data,
+    hotspotsResponse.data,
+    layersResponse.data,
+    metadataResponse.data,
+    payload
+  );
+  if (!result.comparisonAssets.beforeImageUrl || !result.comparisonAssets.afterImageUrl) {
+    throw new Error("This analysis does not contain both historical and recent satellite imagery.");
+  }
+  if (
+    !result.imageBounds ||
+    !Number.isFinite(result.imageBounds.west) ||
+    !Number.isFinite(result.imageBounds.south) ||
+    !Number.isFinite(result.imageBounds.east) ||
+    !Number.isFinite(result.imageBounds.north) ||
+    result.imageBounds.west >= result.imageBounds.east ||
+    result.imageBounds.south >= result.imageBounds.north
+  ) {
+    throw new Error("Geographic bounds are missing for this analysis's image layers.");
+  }
+  return result;
+}
 
 const mockAnalysisCache = new Map<string, AnalysisResult>();
 mockAnalysisCache.set(DEFAULT_ANALYSIS_RESULT.analysisId, DEFAULT_ANALYSIS_RESULT);
@@ -46,8 +528,18 @@ export const terraApi = {
       await delay(180);
       return MOCK_HEALTH;
     }
-    const { data } = await apiClient.get<HealthResponse>("/api/health");
-    return data;
+    const { data } = await apiClient.get<{
+      status: string;
+      pipeline_version: string;
+      mode: string;
+    }>("/api/health");
+    return {
+      status: data.status === "ok" ? "healthy" : "degraded",
+      version: data.pipeline_version,
+      modelLoaded: true,
+      gpuAvailable: false,
+      mode: data.mode === "earthengine" ? "live" : "live",
+    };
   },
 
   async regions(): Promise<GeoLocation[]> {
@@ -55,22 +547,89 @@ export const terraApi = {
       await delay(150);
       return PRESET_LOCATIONS;
     }
-    const { data } = await apiClient.get<GeoLocation[]>("/api/regions");
-    return data;
+    const { data } = await apiClient.get<{ regions: Array<{ name: string; latitude: number; longitude: number; default_radius_km: number; description: string }> }>("/api/regions");
+    return data.regions.map((region) => ({
+      id: region.name.toLowerCase().replace(/[^a-zA-Z0-9]+/g, "-"),
+      name: region.name,
+      region: "India",
+      country: "India",
+      latitude: region.latitude,
+      longitude: region.longitude,
+      zoom: 11,
+      description: region.description,
+      biome: "Regional analysis area",
+    }));
   },
 
-  async analyze(payload: AnalyzeRequestPayload): Promise<{ analysisId: string; result: AnalysisResult }> {
+  async geocode(query: string): Promise<GeoLocation[]> {
+    const { data } = await apiClient.get<{
+      results: Array<{ name: string; display_name: string; latitude: number; longitude: number }>;
+    }>("/api/geocode", { params: { q: query } });
+    return data.results.map((item, index) => ({
+      id: `geocode-${index}-${item.latitude.toFixed(4)}-${item.longitude.toFixed(4)}`,
+      name: item.name,
+      region: item.display_name,
+      country: "Selected via OpenStreetMap",
+      latitude: item.latitude,
+      longitude: item.longitude,
+      zoom: 11,
+      description: item.display_name,
+      biome: "Geocoded location",
+    }));
+  },
+
+  async analyze(
+    payload: AnalyzeRequestPayload,
+    onStatus?: (status: AnalysisStatusResponse) => void
+  ): Promise<{ analysisId: string; result: AnalysisResult }> {
     if (USE_MOCK) {
       await delay(280);
       const result = generateMockAnalysis(payload);
       mockAnalysisCache.set(result.analysisId, result);
       return { analysisId: result.analysisId, result };
     }
-    const { data } = await apiClient.post<{ analysisId: string; result: AnalysisResult }>(
+    const location = PRESET_LOCATIONS.find((item) => item.id === payload.locationId);
+    const locationName =
+      location?.name ??
+      payload.locationId
+        .split("-")
+        .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+        .join(" ");
+    const geometry = payload.aoiGeoJson?.geometry ?? null;
+    const { data: accepted } = await apiClient.post<{ analysis_id: string; status: string }>(
       "/api/analyze",
-      payload
+      {
+        location: locationName,
+        latitude: payload.latitude,
+        longitude: payload.longitude,
+        start_year: payload.startYear,
+        end_year: payload.endYear,
+        radius_km: payload.aoiGeoJson ? null : payload.radiusKm,
+        geometry,
+        latest_available: payload.latestAvailable ?? false,
+      }
     );
-    return data;
+    const analysisId = accepted.analysis_id;
+    let completed = false;
+    for (let attempt = 0; attempt < 240; attempt += 1) {
+      const { data: status } = await apiClient.get<{ analysis_id: string; status: string; progress: number; stage: string; error?: string }>(`/api/status/${analysisId}`);
+      onStatus?.({
+        analysisId: status.analysis_id,
+        status: status.status as AnalysisStatusResponse["status"],
+        progress: status.progress,
+        stage: status.stage,
+        etaSeconds: Math.max(0, (240 - attempt) * 3),
+      });
+      if (status.status === "completed") {
+        completed = true;
+        break;
+      }
+      if (status.status === "failed") throw new Error(status.error || "Satellite analysis failed");
+      await delay(3000);
+    }
+    if (!completed) throw new Error("Satellite analysis timed out before completion");
+    const result = await loadLiveAnalysis(analysisId, payload);
+    return { analysisId, result };
   },
 
   async status(analysisId: string, progress = 100): Promise<AnalysisStatusResponse> {
@@ -84,17 +643,30 @@ export const terraApi = {
         etaSeconds: Math.max(0, Math.round((100 - progress) / 15)),
       };
     }
-    const { data } = await apiClient.get<AnalysisStatusResponse>(`/api/status/${analysisId}`);
-    return data;
+    const { data } = await apiClient.get<{
+      analysis_id: string;
+      status: AnalysisStatus;
+      progress: number;
+      stage: string;
+      error?: string;
+    }>(`/api/status/${analysisId}`);
+    return {
+      analysisId: data.analysis_id,
+      status: data.status,
+      progress: data.progress,
+      stage: data.stage,
+      etaSeconds: Math.max(0, Math.round((100 - data.progress) / 10)),
+    };
   },
 
   async results(analysisId: string): Promise<AnalysisResult> {
     if (USE_MOCK) {
       await delay(200);
-      return mockAnalysisCache.get(analysisId) ?? DEFAULT_ANALYSIS_RESULT;
+      const result = mockAnalysisCache.get(analysisId);
+      if (!result) throw new Error(`Analysis ${analysisId} is not available in mock mode.`);
+      return result;
     }
-    const { data } = await apiClient.get<AnalysisResult>(`/api/results/${analysisId}`);
-    return data;
+    return loadLiveAnalysis(analysisId);
   },
 
   async layers(analysisId: string): Promise<Partial<LayerConfig>[]> {
@@ -122,19 +694,159 @@ export const terraApi = {
       await delay(160);
       return getMockPixelInspection(latitude, longitude);
     }
-    const { data } = await apiClient.get<PixelInspectionResult>(`/api/pixel`, {
-      params: { analysisId, latitude, longitude },
+    const { data } = await apiClient.get<{
+      latitude: number;
+      longitude: number;
+      before_class: string;
+      after_class: string;
+      spectral_indices: {
+        ndvi_before: number | null;
+        ndvi_after: number | null;
+        ndwi_before: number | null;
+        ndwi_after: number | null;
+        ndbi_before: number | null;
+        ndbi_after: number | null;
+      };
+      class_probabilities: { before_top_prob: number | null; after_top_prob: number | null };
+      explanation: string;
+    }>(`/api/pixel/${analysisId}`, {
+      params: { lat: latitude, lon: longitude },
     });
-    return data;
+    const mapClass = (value: string): PixelInspectionResult["classBefore"] => {
+      if (value === "built") return "urban";
+      if (value === "water") return "water";
+      if (value === "crops") return "agriculture";
+      if (value === "bare" || value === "snow_and_ice") return "barren";
+      if (
+        value === "trees" ||
+        value === "grass" ||
+        value === "flooded_vegetation" ||
+        value === "shrub_and_scrub"
+      ) {
+        return "vegetation";
+      }
+      return null;
+    };
+    const probabilities = [
+      data.class_probabilities.before_top_prob,
+      data.class_probabilities.after_top_prob,
+    ].filter((value): value is number => typeof value === "number");
+    return {
+      latitude: data.latitude,
+      longitude: data.longitude,
+      classBefore: mapClass(data.before_class),
+      classAfter: mapClass(data.after_class),
+      ndviBefore: data.spectral_indices.ndvi_before,
+      ndviAfter: data.spectral_indices.ndvi_after,
+      ndwiBefore: data.spectral_indices.ndwi_before,
+      ndwiAfter: data.spectral_indices.ndwi_after,
+      ndbiBefore: data.spectral_indices.ndbi_before,
+      ndbiAfter: data.spectral_indices.ndbi_after,
+      confidence: probabilities.length ? Math.max(...probabilities) : null,
+      elevationMeters: null,
+      zoneLabel: data.explanation,
+    };
   },
 
-  async validation(): Promise<ValidationMetrics> {
+  async validation(analysisId?: string): Promise<ValidationMetrics> {
     if (USE_MOCK) {
       await delay(260);
       return MOCK_VALIDATION_METRICS;
     }
-    const { data } = await apiClient.get<ValidationMetrics>("/api/validation");
-    return data;
+    if (!analysisId) {
+      return {
+        status: "pending",
+        message: "Run an analysis and submit reference labels to validate it.",
+        modelName: "Not evaluated",
+        backbone: "Unavailable",
+        datasetName: "No reference data selected",
+        sampleCount: 0,
+        accuracy: null,
+        precision: null,
+        recall: null,
+        f1Score: null,
+        iou: null,
+        kappa: null,
+        classes: [],
+        classLabels: [],
+        confusionMatrix: [],
+        perClassMetrics: [],
+        epochCurve: [],
+        limitations: [],
+      };
+    }
+    const { data } = await apiClient.get<{
+      status?: string;
+      validation_status?: string;
+      mode?: string;
+      message?: string;
+      evaluated_samples?: number;
+      accuracy?: number;
+      precision?: number;
+      recall?: number;
+      f1_score?: number;
+      iou?: number;
+      confusion_matrix?: {
+        ref_unchanged?: {
+          pred_unchanged?: number;
+          pred_changed?: number;
+        };
+        ref_changed?: {
+          pred_unchanged?: number;
+          pred_changed?: number;
+        };
+      };
+      limitations?: string[];
+    }>(`/api/validation/${analysisId}`);
+    const completed =
+      data.status === "completed" || data.validation_status === "completed";
+    const toPercent = (value: number | undefined) =>
+      completed && typeof value === "number"
+        ? Number((value * 100).toFixed(2))
+        : null;
+    const limits = data.limitations ?? [];
+    return {
+      status: data.validation_status ?? data.status ?? "pending",
+      message:
+        data.message ??
+        (completed
+          ? "Reference validation completed."
+          : "Validation has not been performed for this analysis."),
+      modelName: "Binary change validation",
+      backbone: data.mode ?? "Reference labels",
+      datasetName: completed
+        ? "Uploaded reference labels"
+        : "No reference labels submitted",
+      sampleCount: data.evaluated_samples ?? 0,
+      accuracy: toPercent(data.accuracy),
+      precision: toPercent(data.precision),
+      recall: toPercent(data.recall),
+      f1Score: toPercent(data.f1_score),
+      iou: toPercent(data.iou),
+      kappa: null,
+      classes: [],
+      classLabels: completed ? ["Unchanged", "Changed"] : [],
+      confusionMatrix: completed && data.confusion_matrix
+        ? [
+            [
+              data.confusion_matrix.ref_unchanged?.pred_unchanged ?? 0,
+              data.confusion_matrix.ref_unchanged?.pred_changed ?? 0,
+            ],
+            [
+              data.confusion_matrix.ref_changed?.pred_unchanged ?? 0,
+              data.confusion_matrix.ref_changed?.pred_changed ?? 0,
+            ],
+          ]
+        : [],
+      perClassMetrics: [],
+      epochCurve: [],
+      limitations: limits.map((description) => ({
+        title: "Reference validation limitation",
+        severity: "Low" as const,
+        description,
+        mitigation: "Interpret metrics only with independent reference labels.",
+      })),
+    };
   },
 
   async chat(
@@ -145,11 +857,18 @@ export const terraApi = {
       await delay(650);
       return generateMockChatReply(prompt, analysis);
     }
-    const { data } = await apiClient.post<{ reply: string; followUps: string[] }>("/api/chat", {
-      prompt,
-      analysisId: analysis.analysisId,
+    const { data } = await apiClient.post<{ answer: string; follow_ups?: string[] }>("/api/chat", {
+      message: prompt,
+      analysis_id: analysis.analysisId,
     });
-    return data;
+    return {
+      reply: data.answer,
+      followUps: data.follow_ups ?? [
+        "What areas changed most?",
+        "How reliable is this result?",
+        "What mitigation actions should I prioritize?",
+      ],
+    };
   },
 
   async report(analysis: AnalysisResult): Promise<ReportPayload> {
@@ -157,7 +876,33 @@ export const terraApi = {
       await delay(220);
       return generateMockReport(analysis);
     }
-    const { data } = await apiClient.get<ReportPayload>(`/api/report/${analysis.analysisId}`);
-    return data;
+    const [, validation] = await Promise.all([
+      apiClient.get(`/api/report/${analysis.analysisId}`, { responseType: "blob" }),
+      terraApi.validation(analysis.analysisId),
+    ]);
+    const validationAvailable = validation.sampleCount > 0;
+    return {
+      reportId: `TL-${analysis.analysisId}`,
+      title: `Land Transformation Assessment - ${analysis.location.name}`,
+      preparedFor: "IGNITE 2026",
+      generatedAt: new Date().toISOString(),
+      executiveSummary: analysis.aiNarrative,
+      keyFindings: [
+        `${analysis.metrics.changedAreaSqKm.toFixed(4)} km² of land changed`,
+        `${analysis.metrics.urbanExpansionSqKm.toFixed(4)} km² of urban expansion`,
+        `${analysis.metrics.vegetationLossSqKm.toFixed(4)} km² of vegetation loss`,
+      ],
+      recommendations: [
+        "Prioritize field verification in critical hotspots",
+        "Protect remaining vegetation corridors",
+        "Use quarterly monitoring for high-change areas",
+      ],
+      analysis,
+      validationSnapshot: {
+        accuracy: validationAvailable ? validation.accuracy : null,
+        f1Score: validationAvailable ? validation.f1Score : null,
+        iou: validationAvailable ? validation.iou : null,
+      },
+    };
   },
 };

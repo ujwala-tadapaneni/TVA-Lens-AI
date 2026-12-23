@@ -63,13 +63,13 @@ export function AiAssistant() {
         timestamp: new Date().toISOString(),
         suggestedFollowUps: response.followUps,
       });
-    } catch {
+    } catch (err) {
       msgCounterRef.current += 1;
+      const detail = err instanceof Error ? err.message : "Please retry in a moment.";
       addChatMessage({
         id: `assistant-err-${msgCounterRef.current}`,
         role: "assistant",
-        content:
-          "Unable to reach the geospatial reasoning endpoint right now. Please retry in a moment.",
+        content: `Unable to reach the geospatial reasoning endpoint: ${detail}`,
         timestamp: new Date().toISOString(),
       });
     } finally {
@@ -102,7 +102,7 @@ export function AiAssistant() {
                 </div>
                 <div>
                   <h3 className="text-sm font-semibold text-white">
-                    TerraLens Copilot
+                    TVA Lens AI Copilot
                   </h3>
                   <p className="text-[11px] text-slate-400">
                     {results.location.name} • {results.startYear}–{results.endYear}
@@ -235,7 +235,7 @@ export function AiAssistant() {
         whileHover={{ scale: 1.04 }}
         whileTap={{ scale: 0.96 }}
         onClick={() => setChatOpen(!chatOpen)}
-        aria-label="Toggle TerraLens AI Assistant"
+        aria-label="Toggle TVA Lens AI Assistant"
         className="ml-auto flex items-center gap-2.5 rounded-full border border-[#00E5A0]/45 bg-[#0B1220]/95 px-4 py-3 text-sm font-semibold text-white shadow-[0_12px_32px_rgba(0,229,160,0.22)] backdrop-blur-md transition-colors hover:border-[#00E5A0]"
       >
         <span className="relative flex size-2.5">

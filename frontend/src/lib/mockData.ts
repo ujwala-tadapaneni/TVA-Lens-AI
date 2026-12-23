@@ -353,7 +353,7 @@ export function generateMockAnalysis(payload: AnalyzeRequestPayload): AnalysisRe
     transitionMatrix,
     hotspots,
     overlays,
-    aiNarrative: `Between **${startYear}** and **${endYear}**, TerraLens AI detected **${changedAreaSqKm} km² (${changedAreaPct}%)** of statistically significant land transformation across **${location.name}**. Primary drivers include peri-urban industrial infill (+${urbanExpansionSqKm} km² built-up) and coastal/riparian vegetation pressure (-${vegetationLossSqKm} km² canopy).`,
+    aiNarrative: `Between **${startYear}** and **${endYear}**, TVA Lens AI detected **${changedAreaSqKm} km² (${changedAreaPct}%)** of statistically significant land transformation across **${location.name}**. Primary drivers include peri-urban industrial infill (+${urbanExpansionSqKm} km² built-up) and coastal/riparian vegetation pressure (-${vegetationLossSqKm} km² canopy).`,
     comparisonAssets: {
       beforeImageUrl: "/satellite/scene-before.svg",
       afterImageUrl: "/satellite/scene-after.svg",
@@ -368,9 +368,9 @@ export const DEFAULT_ANALYSIS_RESULT: AnalysisResult = generateMockAnalysis({
   locationId: "visakhapatnam",
   latitude: 17.6868,
   longitude: 83.2185,
-  startYear: 2018,
-  endYear: 2025,
-  radiusKm: 15,
+  startYear: 2019,
+  endYear: 2026,
+  radiusKm: 1,
   aoiGeoJson: null,
 });
 
@@ -476,7 +476,7 @@ export function generateMockReport(analysis: AnalysisResult): ReportPayload {
     title: `Environmental Land Transformation Assessment — ${location.name}`,
     preparedFor: "District Urban Planning, Coastal Zone Management & Climate Resilience Directorate",
     generatedAt: new Date().toISOString(),
-    executiveSummary: `This automated Earth Observation assessment evaluates ${metrics.totalAreaSqKm} km² centered on ${location.name} (${location.latitude.toFixed(4)}°N, ${location.longitude.toFixed(4)}°E) across the ${startYear}–${endYear} monitoring window. Using 10m Sentinel-2 multispectral imagery and Siamese deep change segmentation, TerraLens AI identified ${metrics.changedAreaSqKm} km² (${metrics.changedAreaPct}%) of structural land-cover transformation. Urban & industrial footprint expanded by ${metrics.urbanExpansionSqKm} km² (+${metrics.urbanExpansionPct}%), accompanied by ${metrics.vegetationLossSqKm} km² of canopy loss and ${metrics.waterLossSqKm} km² of surface water contraction.`,
+    executiveSummary: `This automated Earth Observation assessment evaluates ${metrics.totalAreaSqKm} km² centered on ${location.name} (${location.latitude.toFixed(4)}°N, ${location.longitude.toFixed(4)}°E) across the ${startYear}–${endYear} monitoring window. Using 10m Sentinel-2 multispectral imagery and Siamese deep change segmentation, TVA Lens AI identified ${metrics.changedAreaSqKm} km² (${metrics.changedAreaPct}%) of structural land-cover transformation. Urban & industrial footprint expanded by ${metrics.urbanExpansionSqKm} km² (+${metrics.urbanExpansionPct}%), accompanied by ${metrics.vegetationLossSqKm} km² of canopy loss and ${metrics.waterLossSqKm} km² of surface water contraction.`,
     keyFindings: [
       `Primary hotspot cluster detected in ${analysis.hotspots[0]?.zoneName ?? location.name} (${analysis.hotspots[0]?.areaSqKm ?? 6.2} km² converted at ${Math.round((analysis.hotspots[0]?.confidence ?? 0.94) * 100)}% confidence).`,
       `Mean AOI NDVI shifted from ${analysis.annualTrend[0]?.ndviMean ?? 0.54} (${startYear}) to ${analysis.annualTrend[analysis.annualTrend.length - 1]?.ndviMean ?? 0.43} (${endYear}), signaling measurable biomass decline.`,
@@ -536,7 +536,7 @@ export function generateMockChatReply(
   }
 
   return {
-    reply: `### TerraLens AI Brief — ${location.name} (${startYear}–${endYear})\n\nAcross your **${metrics.totalAreaSqKm} km²** Area of Interest:\n\n- **Total Changed Area:** **${metrics.changedAreaSqKm} km²** (${metrics.changedAreaPct}%)\n- **Urban Expansion:** **+${metrics.urbanExpansionSqKm} km²** (+${metrics.urbanExpansionPct}%)\n- **Vegetation Loss:** **-${metrics.vegetationLossSqKm} km²**\n- **Water Loss:** **-${metrics.waterLossSqKm} km²**\n\nTop priority zone is **${hotspots[0]?.zoneName}** (${hotspots[0]?.transitionType}, **${Math.round((hotspots[0]?.confidence ?? 0.94) * 100)}%** confidence).`,
+    reply: `### TVA Lens AI Brief — ${location.name} (${startYear}–${endYear})\n\nAcross your **${metrics.totalAreaSqKm} km²** Area of Interest:\n\n- **Total Changed Area:** **${metrics.changedAreaSqKm} km²** (${metrics.changedAreaPct}%)\n- **Urban Expansion:** **+${metrics.urbanExpansionSqKm} km²** (+${metrics.urbanExpansionPct}%)\n- **Vegetation Loss:** **-${metrics.vegetationLossSqKm} km²**\n- **Water Loss:** **-${metrics.waterLossSqKm} km²**\n\nTop priority zone is **${hotspots[0]?.zoneName}** (${hotspots[0]?.transitionType}, **${Math.round((hotspots[0]?.confidence ?? 0.94) * 100)}%** confidence).`,
     followUps: [
       "Why did vegetation decline around the port & northern corridor?",
       "What is the confidence & IoU reliability of urban alerts?",

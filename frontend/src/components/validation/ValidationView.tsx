@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { motion } from "framer-motion";
+import { useTerraStore } from "@/store/useTerraStore";
 import {
   AlertCircle,
   CheckCircle2,
@@ -29,6 +30,7 @@ import { SkeletonDashboard } from "@/components/shared/SkeletonDashboard";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { useAnalysisRestore } from "@/hooks/useAnalysisRestore";
 import { terraApi } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import type { ValidationMetrics } from "@/types";
@@ -43,6 +45,8 @@ function matrixCellStyle(val: number, isDiag: boolean): string {
 }
 
 export function ValidationView() {
+  const analysisId = useTerraStore((state) => state.analysisId);
+  const { restoring, restoreError, retryRestore } = useAnalysisRestore();
   const [data, setData] = useState<ValidationMetrics | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -51,7 +55,7 @@ export function ValidationView() {
     setLoading(true);
     setError(null);
     try {
-      const res = await terraApi.validation();
+      const res = await terraApi.validation(analysisId);
       setData(res);
     } catch (err) {
       setError(
@@ -60,12 +64,13 @@ export function ValidationView() {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [analysisId]);
 
   useEffect(() => {
+    if (restoring) return;
     let active = true;
     terraApi
-      .validation()
+      .validation(analysisId)
       .then((res) => {
         if (active) {
           setData(res);
@@ -87,12 +92,20 @@ export function ValidationView() {
     return () => {
       active = false;
     };
-  }, []);
+  }, [analysisId, restoring]);
 
-  if (loading) {
+  if (restoring || loading) {
     return (
       <div className="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8">
         <SkeletonDashboard />
+      </div>
+    );
+  }
+
+  if (restoreError) {
+    return (
+      <div className="mx-auto max-w-4xl px-4 py-12 sm:px-6 lg:px-8">
+        <ErrorCard message={restoreError} onRetry={retryRestore} />
       </div>
     );
   }
@@ -109,11 +122,11 @@ export function ValidationView() {
   }
 
   const topMetrics = [
-    { label: "Overall Accuracy", value: `${data.accuracy}%`, icon: CheckCircle2, color: "text-[#00E5A0]" },
-    { label: "Macro Precision", value: `${data.precision}%`, icon: Crosshair, color: "text-[#00C8FF]" },
-    { label: "Macro Recall", value: `${data.recall}%`, icon: Target, color: "text-[#00E5A0]" },
-    { label: "F1-Score", value: `${data.f1Score}%`, icon: Gauge, color: "text-[#00C8FF]" },
-    { label: "Mean IoU", value: `${data.iou}%`, icon: ShieldCheck, color: "text-[#00E5A0]" },
+    { label: "Overall Accuracy", value: data.accuracy === null ? "Unavailable" : `${data.accuracy}%`, icon: CheckCircle2, color: "text-[#00E5A0]" },
+    { label: "Precision", value: data.precision === null ? "Unavailable" : `${data.precision}%`, icon: Crosshair, color: "text-[#00C8FF]" },
+    { label: "Recall", value: data.recall === null ? "Unavailable" : `${data.recall}%`, icon: Target, color: "text-[#00E5A0]" },
+    { label: "F1-Score", value: data.f1Score === null ? "Unavailable" : `${data.f1Score}%`, icon: Gauge, color: "text-[#00C8FF]" },
+    { label: "IoU", value: data.iou === null ? "Unavailable" : `${data.iou}%`, icon: ShieldCheck, color: "text-[#00E5A0]" },
   ];
 
   return (
@@ -131,13 +144,13 @@ export function ValidationView() {
               variant="outline"
               className="border-[#00E5A0]/40 bg-[#00E5A0]/10 text-[#00E5A0]"
             >
-              Explainable AI Benchmark
+              Reference Validation
             </Badge>
             <Badge
               variant="outline"
               className="border-[#203047] bg-[#0B1220] font-mono text-[11px] text-[#00C8FF]"
             >
-              Cohen&apos;s κ = {data.kappa}
+              Cohen&apos;s κ = {data.kappa ?? "Unavailable"}
             </Badge>
           </div>
           <h1 className="mt-2 text-2xl font-bold tracking-tight text-white sm:text-3xl">
@@ -149,6 +162,7 @@ export function ValidationView() {
               {data.modelName} · {data.backbone} · {data.datasetName}
             </span>
           </p>
+          <p className="mt-1 text-xs text-slate-400">{data.message}</p>
         </div>
 
         <Button
@@ -159,7 +173,7 @@ export function ValidationView() {
           className="gap-1.5 self-start border-[#203047] bg-[#0B1220] text-xs text-slate-200 md:self-auto"
         >
           <RefreshCw className="size-3.5" />
-          <span>Re-evaluate</span>
+          <span>Refresh Validation</span>
         </Button>
       </div>
 
@@ -178,7 +192,9 @@ export function ValidationView() {
                   {m.value}
                 </p>
                 <p className="mt-1 text-[11px] text-slate-500">
-                  Evaluated on {data.sampleCount.toLocaleString()} patches
+                  {data.sampleCount > 0
+                    ? `Evaluated on ${data.sampleCount.toLocaleString()} reference samples`
+                    : "No reference labels evaluated"}
                 </p>
               </CardContent>
             </Card>
@@ -191,12 +207,20 @@ export function ValidationView() {
         <Card className="border-[#203047] bg-[#111C2E]/85 lg:col-span-6">
           <CardHeader className="pb-2">
             <CardTitle className="text-sm font-semibold text-white">
-              Multi-Class Confusion Matrix (n = 1,000 samples / class)
+              Reference Confusion Matrix (n = {data.sampleCount.toLocaleString()})
             </CardTitle>
           </CardHeader>
           <CardContent className="overflow-x-auto">
             <div className="min-w-[460px] space-y-2">
-              <div className="grid grid-cols-6 gap-1.5 text-center text-[11px] font-semibold text-slate-400">
+              {data.confusionMatrix.length === 0 && (
+                <p className="py-8 text-center text-sm text-slate-400">
+                  Confusion matrix is unavailable until reference labels are evaluated.
+                </p>
+              )}
+              <div
+                className="grid gap-1.5 text-center text-[11px] font-semibold text-slate-400"
+                style={{ gridTemplateColumns: `repeat(${data.classLabels.length + 1}, minmax(0, 1fr))` }}
+              >
                 <div className="text-left">True \ Pred</div>
                 {data.classLabels.map((lbl) => (
                   <div key={lbl}>{lbl}</div>
@@ -205,7 +229,8 @@ export function ValidationView() {
               {data.confusionMatrix.map((row, rowIdx) => (
                 <div
                   key={data.classLabels[rowIdx]}
-                  className="grid grid-cols-6 items-center gap-1.5 text-xs"
+                  className="grid items-center gap-1.5 text-xs"
+                  style={{ gridTemplateColumns: `repeat(${row.length + 1}, minmax(0, 1fr))` }}
                 >
                   <div className="font-medium text-slate-200">
                     {data.classLabels[rowIdx]}
@@ -234,7 +259,12 @@ export function ValidationView() {
             </CardTitle>
           </CardHeader>
           <CardContent className="h-[310px]">
-            <ResponsiveContainer width="100%" height="100%">
+            {data.perClassMetrics.length === 0 ? (
+              <div className="flex h-full items-center justify-center px-6 text-center text-sm text-slate-400">
+                Per-class metrics are not provided by the binary validation endpoint.
+              </div>
+            ) : (
+              <ResponsiveContainer width="100%" height="100%">
               <BarChart data={data.perClassMetrics}>
                 <CartesianGrid strokeDasharray="3 3" stroke="#203047" />
                 <XAxis
@@ -263,7 +293,8 @@ export function ValidationView() {
                 <Bar dataKey="f1" name="F1-Score" fill="#00E5A0" radius={[4, 4, 0, 0]} />
                 <Bar dataKey="iou" name="IoU" fill="#F59E0B" radius={[4, 4, 0, 0]} />
               </BarChart>
-            </ResponsiveContainer>
+              </ResponsiveContainer>
+            )}
           </CardContent>
         </Card>
       </div>
@@ -277,7 +308,12 @@ export function ValidationView() {
             </CardTitle>
           </CardHeader>
           <CardContent className="h-[290px]">
-            <ResponsiveContainer width="100%" height="100%">
+            {data.epochCurve.length === 0 ? (
+              <div className="flex h-full items-center justify-center px-6 text-center text-sm text-slate-400">
+                Training history is not available from this analysis endpoint.
+              </div>
+            ) : (
+              <ResponsiveContainer width="100%" height="100%">
               <LineChart data={data.epochCurve}>
                 <CartesianGrid strokeDasharray="3 3" stroke="#203047" />
                 <XAxis dataKey="epoch" stroke="#94A3B8" fontSize={11} />
@@ -314,7 +350,8 @@ export function ValidationView() {
                   strokeWidth={2}
                 />
               </LineChart>
-            </ResponsiveContainer>
+              </ResponsiveContainer>
+            )}
           </CardContent>
         </Card>
 
@@ -355,6 +392,11 @@ export function ValidationView() {
                 </p>
               </div>
             ))}
+            {data.limitations.length === 0 && (
+              <p className="text-sm text-slate-400">
+                No validation limitations were returned by the backend.
+              </p>
+            )}
           </CardContent>
         </Card>
       </div>

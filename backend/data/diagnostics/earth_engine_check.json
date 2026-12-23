@@ -1,0 +1,248 @@
+{
+  "timestamp": "2026-12-22T20:44:17.824670+00:00",
+  "status": "ready",
+  "mode": "earthengine",
+  "data_source": "Google Earth Engine Live API",
+  "location": {
+    "name": "Madhurawada, Visakhapatnam, India",
+    "longitude": 83.35,
+    "latitude": 17.82,
+    "radius_meters": 1000
+  },
+  "connection": {
+    "enabled": true,
+    "configured": true,
+    "initialized": true,
+    "authenticated": true,
+    "connected": true,
+    "status": "ready",
+    "project_configured": true,
+    "last_checked": "2026-12-22T20:43:55.259148+00:00",
+    "error": null,
+    "arithmetic_test": {
+      "passed": true,
+      "expected": 42,
+      "actual": 42,
+      "duration_ms": 1540.11
+    }
+  },
+  "datasets": {
+    "sentinel2": {
+      "collection_id": "COPERNICUS/S2_SR_HARMONIZED",
+      "required_bands": [
+        "B2",
+        "B3",
+        "B4",
+        "B8",
+        "B11",
+        "SCL"
+      ],
+      "periods": {
+        "2019": {
+          "collection_id": "COPERNICUS/S2_SR_HARMONIZED",
+          "start_date": "2019-01-01",
+          "end_date_exclusive": "2019-04-01",
+          "image_count": 18,
+          "example_image_id": "20190103T045209_20190103T045654_T44QQE",
+          "example_date": "2019-01-03",
+          "cloud_cover_pct": 0.131537,
+          "available_bands": [
+            "B1",
+            "B2",
+            "B3",
+            "B4",
+            "B5",
+            "B6",
+            "B7",
+            "B8",
+            "B8A",
+            "B9",
+            "B11",
+            "B12",
+            "AOT",
+            "WVP",
+            "SCL",
+            "TCI_R",
+            "TCI_G",
+            "TCI_B",
+            "MSK_CLDPRB",
+            "MSK_SNWPRB",
+            "QA10",
+            "QA20",
+            "QA60",
+            "MSK_CLASSI_OPAQUE",
+            "MSK_CLASSI_CIRRUS",
+            "MSK_CLASSI_SNOW_ICE"
+          ],
+          "required_bands": [
+            "B2",
+            "B3",
+            "B4",
+            "B8",
+            "B11",
+            "SCL"
+          ],
+          "missing_bands": [],
+          "all_required_bands_present": true,
+          "valid_pixels_available": null
+        },
+        "2026": {
+          "collection_id": "COPERNICUS/S2_SR_HARMONIZED",
+          "start_date": "2026-01-01",
+          "end_date_exclusive": "2026-04-01",
+          "image_count": 18,
+          "example_image_id": "20260101T045221_20260101T045501_T44QQE",
+          "example_date": "2026-01-01",
+          "cloud_cover_pct": 35.637778,
+          "available_bands": [
+            "B1",
+            "B2",
+            "B3",
+            "B4",
+            "B5",
+            "B6",
+            "B7",
+            "B8",
+            "B8A",
+            "B9",
+            "B11",
+            "B12",
+            "AOT",
+            "WVP",
+            "SCL",
+            "TCI_R",
+            "TCI_G",
+            "TCI_B",
+            "MSK_CLDPRB",
+            "MSK_SNWPRB",
+            "QA10",
+            "QA20",
+            "QA60",
+            "MSK_CLASSI_OPAQUE",
+            "MSK_CLASSI_CIRRUS",
+            "MSK_CLASSI_SNOW_ICE"
+          ],
+          "required_bands": [
+            "B2",
+            "B3",
+            "B4",
+            "B8",
+            "B11",
+            "SCL"
+          ],
+          "missing_bands": [],
+          "all_required_bands_present": true,
+          "valid_pixels_available": null
+        }
+      }
+    },
+    "dynamic_world": {
+      "collection_id": "GOOGLE/DYNAMICWORLD/V1",
+      "required_bands": [
+        "water",
+        "trees",
+        "grass",
+        "flooded_vegetation",
+        "crops",
+        "shrub_and_scrub",
+        "built",
+        "bare",
+        "snow_and_ice",
+        "label"
+      ],
+      "note": "Dynamic World provides near-real-time model-predicted land-cover probabilities; it is not independently labelled ground-truth reference data.",
+      "periods": {
+        "2019": {
+          "collection_id": "GOOGLE/DYNAMICWORLD/V1",
+          "start_date": "2019-01-01",
+          "end_date_exclusive": "2019-04-01",
+          "image_count": 17,
+          "example_image_id": "20190103T045209_20190103T045654_T44QQE",
+          "example_date": "2019-01-03",
+          "cloud_cover_pct": null,
+          "available_bands": [
+            "water",
+            "trees",
+            "grass",
+            "flooded_vegetation",
+            "crops",
+            "shrub_and_scrub",
+            "built",
+            "bare",
+            "snow_and_ice",
+            "label"
+          ],
+          "required_bands": [
+            "water",
+            "trees",
+            "grass",
+            "flooded_vegetation",
+            "crops",
+            "shrub_and_scrub",
+            "built",
+            "bare",
+            "snow_and_ice",
+            "label"
+          ],
+          "missing_bands": [],
+          "all_required_bands_present": true,
+          "valid_pixels_available": true,
+          "valid_pixel_count": 30972
+        },
+        "2026": {
+          "collection_id": "GOOGLE/DYNAMICWORLD/V1",
+          "start_date": "2026-01-01",
+          "end_date_exclusive": "2026-04-01",
+          "image_count": 15,
+          "example_image_id": "20260101T045221_20260101T045501_T44QQE",
+          "example_date": "2026-01-01",
+          "cloud_cover_pct": null,
+          "available_bands": [
+            "water",
+            "trees",
+            "grass",
+            "flooded_vegetation",
+            "crops",
+            "shrub_and_scrub",
+            "built",
+            "bare",
+            "snow_and_ice",
+            "label"
+          ],
+          "required_bands": [
+            "water",
+            "trees",
+            "grass",
+            "flooded_vegetation",
+            "crops",
+            "shrub_and_scrub",
+            "built",
+            "bare",
+            "snow_and_ice",
+            "label"
+          ],
+          "missing_bands": [],
+          "all_required_bands_present": true,
+          "valid_pixels_available": false,
+          "valid_pixel_count": 0
+        }
+      }
+    }
+  },
+  "ndvi_check": {
+    "status": "ok",
+    "mode": "earthengine",
+    "dataset_id": "COPERNICUS/S2_SR_HARMONIZED",
+    "location": "Madhurawada, Visakhapatnam, India",
+    "observation_period": {
+      "start_date": "2026-01-01",
+      "end_date_exclusive": "2026-04-01"
+    },
+    "image_count": 18,
+    "mean_ndvi": 0.3152,
+    "valid_pixel_count": 8363,
+    "scale_meters": 20,
+    "duration_ms": 3387.86
+  },
+  "total_duration_ms": 31188.79
+}

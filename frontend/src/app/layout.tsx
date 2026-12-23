@@ -14,7 +14,7 @@ const jetbrainsMono = JetBrains_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "TerraLens AI | Satellite Intelligence & Land Transformation Platform",
+  title: "TVA Lens AI | Satellite Intelligence & Land Transformation Platform",
   description:
     "AI-powered Earth observation platform for multi-temporal satellite change detection, spectral analytics, and environmental decision intelligence.",
 };

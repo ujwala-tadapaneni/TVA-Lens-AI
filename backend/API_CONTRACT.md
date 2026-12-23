@@ -242,6 +242,9 @@ Returns a downloadable `application/pdf` report (`terralens-report-{id}.pdf`).
 ### 13. `GET /outputs/{id}/{filename}`
 Serves approved PNG image layers only. Any unapproved file or path traversal returns `404`.
 
+### Satellite map tiles: `GET /api/satellite/tiles/{z}/{x}/{y}.png`
+Returns an `image/png` tile rendered from a recent, cloud-masked Sentinel-2 true-color composite. Earth Engine credentials remain server-side; tile responses are cached for 15 minutes. Returns `503` if Earth Engine imagery is unavailable. This endpoint is an optional Sentinel-2 composite, not the global map basemap; cloudy or unavailable pixels should reveal the underlying basemap rather than be treated as missing map coverage.
+
 ---
 
 ## Earth Engine Diagnostic Endpoints (Mission 02)
@@ -266,4 +269,3 @@ Preserves all Mission 01 fields and adds:
 }
 ```
 *(Reflects fast in-memory state; does not run live Earth Engine queries on every health check.)*
-

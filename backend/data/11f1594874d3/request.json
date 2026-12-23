@@ -1,0 +1,39 @@
+{
+  "location": "Geocode 0 33.9456 77.6569",
+  "latitude": 33.9456407,
+  "longitude": 77.6568576,
+  "start_year": 2022,
+  "end_year": 2026,
+  "radius_km": 1.0,
+  "geometry": {
+    "type": "Polygon",
+    "coordinates": [
+      [
+        [
+          77.604474189,
+          33.934392713
+        ],
+        [
+          77.604474189,
+          33.905709862
+        ],
+        [
+          77.663707197,
+          33.905709862
+        ],
+        [
+          77.663707197,
+          33.934392713
+        ],
+        [
+          77.604474189,
+          33.934392713
+        ]
+      ]
+    ]
+  },
+  "start_month": 1,
+  "end_month": 4,
+  "force_refresh": false,
+  "latest_available": true
+}

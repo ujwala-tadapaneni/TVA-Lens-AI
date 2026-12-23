@@ -1,0 +1,38 @@
+{
+  "location": "Thane Creek & Navi Mumbai",
+  "latitude": 19.076,
+  "longitude": 72.9781,
+  "start_year": 2021,
+  "end_year": 2026,
+  "radius_km": 1.0,
+  "geometry": {
+    "type": "Polygon",
+    "coordinates": [
+      [
+        [
+          73.131003177,
+          19.179783823
+        ],
+        [
+          73.131003177,
+          19.148608253
+        ],
+        [
+          73.176384512,
+          19.148608253
+        ],
+        [
+          73.176384512,
+          19.179783823
+        ],
+        [
+          73.131003177,
+          19.179783823
+        ]
+      ]
+    ]
+  },
+  "start_month": 1,
+  "end_month": 4,
+  "force_refresh": false
+}

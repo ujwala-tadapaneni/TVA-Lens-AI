@@ -3,7 +3,6 @@
 import { useCallback, useRef } from "react";
 import { toast } from "sonner";
 import { terraApi } from "@/lib/api";
-import { ANALYSIS_PIPELINE_STAGES } from "@/lib/constants";
 import { useTerraStore } from "@/store/useTerraStore";
 
 export function useAnalysisRunner() {
@@ -13,8 +12,10 @@ export function useAnalysisRunner() {
   const endYear = useTerraStore((s) => s.endYear);
   const radiusKm = useTerraStore((s) => s.radiusKm);
   const drawnPolygon = useTerraStore((s) => s.drawnPolygon);
+  const latestAvailable = useTerraStore((s) => s.latestAvailable);
   const setAnalysisProgress = useTerraStore((s) => s.setAnalysisProgress);
   const setAnalysisId = useTerraStore((s) => s.setAnalysisId);
+  const beginAnalysis = useTerraStore((s) => s.beginAnalysis);
   const setAnalysisResults = useTerraStore((s) => s.setAnalysisResults);
   const setAnalysisError = useTerraStore((s) => s.setAnalysisError);
 
@@ -26,24 +27,22 @@ export function useAnalysisRunner() {
     }
 
     runningRef.current = true;
-    setAnalysisError(null);
-    setAnalysisProgress(8, ANALYSIS_PIPELINE_STAGES[0].label, "processing");
+    beginAnalysis();
 
     try {
-      for (const stage of ANALYSIS_PIPELINE_STAGES.slice(0, -1)) {
-        setAnalysisProgress(stage.threshold, stage.label, "processing");
-        await new Promise((resolve) => setTimeout(resolve, 260));
-      }
-
-      const { analysisId, result } = await terraApi.analyze({
-        locationId: selectedLocation.id,
-        latitude: selectedLocation.latitude,
-        longitude: selectedLocation.longitude,
-        startYear,
-        endYear,
-        radiusKm,
-        aoiGeoJson: drawnPolygon,
-      });
+      const { analysisId, result } = await terraApi.analyze(
+        {
+          locationId: selectedLocation.id,
+          latitude: selectedLocation.latitude,
+          longitude: selectedLocation.longitude,
+          startYear,
+          endYear,
+          radiusKm,
+          aoiGeoJson: drawnPolygon,
+          latestAvailable,
+        },
+        (status) => setAnalysisProgress(status.progress, status.stage, status.status)
+      );
 
       setAnalysisId(analysisId);
       await terraApi.status(analysisId, 100);
@@ -68,6 +67,7 @@ export function useAnalysisRunner() {
   }, [
     drawnPolygon,
     endYear,
+    latestAvailable,
     radiusKm,
     selectedLocation.id,
     selectedLocation.latitude,
@@ -76,6 +76,7 @@ export function useAnalysisRunner() {
     setAnalysisId,
     setAnalysisProgress,
     setAnalysisResults,
+    beginAnalysis,
     startYear,
   ]);
 

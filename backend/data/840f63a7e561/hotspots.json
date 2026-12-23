@@ -1,0 +1,431 @@
+{
+  "analysis_id": "840f63a7e561",
+  "mode": "simulated",
+  "grid": "5x5",
+  "hotspots": [
+    {
+      "rank": 1,
+      "hotspot_id": "HS-01",
+      "severity": "high",
+      "review_priority": "high",
+      "center_lat": 17.690393,
+      "center_lon": 83.214729,
+      "bounds": {
+        "west": 83.212843,
+        "south": 17.688597,
+        "east": 83.216614,
+        "north": 17.69219
+      },
+      "geometry": {
+        "type": "Polygon",
+        "coordinates": [
+          [
+            [
+              83.212843,
+              17.688597
+            ],
+            [
+              83.216614,
+              17.688597
+            ],
+            [
+              83.216614,
+              17.69219
+            ],
+            [
+              83.212843,
+              17.69219
+            ],
+            [
+              83.212843,
+              17.688597
+            ]
+          ]
+        ]
+      },
+      "total_area_km2": 0.1526,
+      "valid_area_km2": 0.1499,
+      "changed_area_km2": 0.1448,
+      "changed_percent": 96.58,
+      "changed_pixels": 593,
+      "coverage_pct": 98.24,
+      "insufficient_observation": false,
+      "vegetation_loss_km2": 0.0,
+      "urban_expansion_km2": 0.0896,
+      "water_loss_km2": 0.0,
+      "agricultural_loss_km2": 0.1445,
+      "dominant_change": "agricultural_loss"
+    },
+    {
+      "rank": 2,
+      "hotspot_id": "HS-02",
+      "severity": "high",
+      "review_priority": "high",
+      "center_lat": 17.6868,
+      "center_lon": 83.2185,
+      "bounds": {
+        "west": 83.216614,
+        "south": 17.685003,
+        "east": 83.220386,
+        "north": 17.688597
+      },
+      "geometry": {
+        "type": "Polygon",
+        "coordinates": [
+          [
+            [
+              83.216614,
+              17.685003
+            ],
+            [
+              83.220386,
+              17.685003
+            ],
+            [
+              83.220386,
+              17.688597
+            ],
+            [
+              83.216614,
+              17.688597
+            ],
+            [
+              83.216614,
+              17.685003
+            ]
+          ]
+        ]
+      },
+      "total_area_km2": 0.1526,
+      "valid_area_km2": 0.1511,
+      "changed_area_km2": 0.1218,
+      "changed_percent": 80.61,
+      "changed_pixels": 499,
+      "coverage_pct": 99.04,
+      "insufficient_observation": false,
+      "vegetation_loss_km2": 0.0349,
+      "urban_expansion_km2": 0.1218,
+      "water_loss_km2": 0.0,
+      "agricultural_loss_km2": 0.0869,
+      "dominant_change": "urban_expansion"
+    },
+    {
+      "rank": 3,
+      "hotspot_id": "HS-03",
+      "severity": "medium",
+      "review_priority": "medium",
+      "center_lat": 17.690393,
+      "center_lon": 83.2185,
+      "bounds": {
+        "west": 83.216614,
+        "south": 17.688597,
+        "east": 83.220386,
+        "north": 17.69219
+      },
+      "geometry": {
+        "type": "Polygon",
+        "coordinates": [
+          [
+            [
+              83.216614,
+              17.688597
+            ],
+            [
+              83.220386,
+              17.688597
+            ],
+            [
+              83.220386,
+              17.69219
+            ],
+            [
+              83.216614,
+              17.69219
+            ],
+            [
+              83.216614,
+              17.688597
+            ]
+          ]
+        ]
+      },
+      "total_area_km2": 0.1526,
+      "valid_area_km2": 0.1506,
+      "changed_area_km2": 0.1213,
+      "changed_percent": 80.55,
+      "changed_pixels": 497,
+      "coverage_pct": 98.72,
+      "insufficient_observation": false,
+      "vegetation_loss_km2": 0.0288,
+      "urban_expansion_km2": 0.0994,
+      "water_loss_km2": 0.0,
+      "agricultural_loss_km2": 0.0925,
+      "dominant_change": "urban_expansion"
+    },
+    {
+      "rank": 4,
+      "hotspot_id": "HS-04",
+      "severity": "medium",
+      "review_priority": "medium",
+      "center_lat": 17.690393,
+      "center_lon": 83.210957,
+      "bounds": {
+        "west": 83.209071,
+        "south": 17.688597,
+        "east": 83.212843,
+        "north": 17.69219
+      },
+      "geometry": {
+        "type": "Polygon",
+        "coordinates": [
+          [
+            [
+              83.209071,
+              17.688597
+            ],
+            [
+              83.212843,
+              17.688597
+            ],
+            [
+              83.212843,
+              17.69219
+            ],
+            [
+              83.209071,
+              17.69219
+            ],
+            [
+              83.209071,
+              17.688597
+            ]
+          ]
+        ]
+      },
+      "total_area_km2": 0.1526,
+      "valid_area_km2": 0.0945,
+      "changed_area_km2": 0.0735,
+      "changed_percent": 77.78,
+      "changed_pixels": 301,
+      "coverage_pct": 61.92,
+      "insufficient_observation": false,
+      "vegetation_loss_km2": 0.0,
+      "urban_expansion_km2": 0.0,
+      "water_loss_km2": 0.0,
+      "agricultural_loss_km2": 0.0647,
+      "dominant_change": "vegetation_gain"
+    },
+    {
+      "rank": 5,
+      "hotspot_id": "HS-05",
+      "severity": "medium",
+      "review_priority": "medium",
+      "center_lat": 17.6868,
+      "center_lon": 83.214729,
+      "bounds": {
+        "west": 83.212843,
+        "south": 17.685003,
+        "east": 83.216614,
+        "north": 17.688597
+      },
+      "geometry": {
+        "type": "Polygon",
+        "coordinates": [
+          [
+            [
+              83.212843,
+              17.685003
+            ],
+            [
+              83.216614,
+              17.685003
+            ],
+            [
+              83.216614,
+              17.688597
+            ],
+            [
+              83.212843,
+              17.688597
+            ],
+            [
+              83.212843,
+              17.685003
+            ]
+          ]
+        ]
+      },
+      "total_area_km2": 0.1526,
+      "valid_area_km2": 0.1509,
+      "changed_area_km2": 0.073,
+      "changed_percent": 48.38,
+      "changed_pixels": 299,
+      "coverage_pct": 98.88,
+      "insufficient_observation": false,
+      "vegetation_loss_km2": 0.0,
+      "urban_expansion_km2": 0.0581,
+      "water_loss_km2": 0.0149,
+      "agricultural_loss_km2": 0.0581,
+      "dominant_change": "urban_expansion"
+    },
+    {
+      "rank": 6,
+      "hotspot_id": "HS-06",
+      "severity": "low",
+      "review_priority": "low",
+      "center_lat": 17.6868,
+      "center_lon": 83.222272,
+      "bounds": {
+        "west": 83.220386,
+        "south": 17.685003,
+        "east": 83.224157,
+        "north": 17.688597
+      },
+      "geometry": {
+        "type": "Polygon",
+        "coordinates": [
+          [
+            [
+              83.220386,
+              17.685003
+            ],
+            [
+              83.224157,
+              17.685003
+            ],
+            [
+              83.224157,
+              17.688597
+            ],
+            [
+              83.220386,
+              17.688597
+            ],
+            [
+              83.220386,
+              17.685003
+            ]
+          ]
+        ]
+      },
+      "total_area_km2": 0.1526,
+      "valid_area_km2": 0.1504,
+      "changed_area_km2": 0.073,
+      "changed_percent": 48.54,
+      "changed_pixels": 299,
+      "coverage_pct": 98.56,
+      "insufficient_observation": false,
+      "vegetation_loss_km2": 0.073,
+      "urban_expansion_km2": 0.073,
+      "water_loss_km2": 0.0,
+      "agricultural_loss_km2": 0.0,
+      "dominant_change": "urban_expansion"
+    },
+    {
+      "rank": 7,
+      "hotspot_id": "HS-07",
+      "severity": "low",
+      "review_priority": "low",
+      "center_lat": 17.683206,
+      "center_lon": 83.2185,
+      "bounds": {
+        "west": 83.216614,
+        "south": 17.68141,
+        "east": 83.220386,
+        "north": 17.685003
+      },
+      "geometry": {
+        "type": "Polygon",
+        "coordinates": [
+          [
+            [
+              83.216614,
+              17.68141
+            ],
+            [
+              83.220386,
+              17.68141
+            ],
+            [
+              83.220386,
+              17.685003
+            ],
+            [
+              83.216614,
+              17.685003
+            ],
+            [
+              83.216614,
+              17.68141
+            ]
+          ]
+        ]
+      },
+      "total_area_km2": 0.1526,
+      "valid_area_km2": 0.1519,
+      "changed_area_km2": 0.0686,
+      "changed_percent": 45.18,
+      "changed_pixels": 281,
+      "coverage_pct": 99.52,
+      "insufficient_observation": false,
+      "vegetation_loss_km2": 0.0591,
+      "urban_expansion_km2": 0.0623,
+      "water_loss_km2": 0.0063,
+      "agricultural_loss_km2": 0.0032,
+      "dominant_change": "urban_expansion"
+    },
+    {
+      "rank": 8,
+      "hotspot_id": "HS-08",
+      "severity": "low",
+      "review_priority": "low",
+      "center_lat": 17.683206,
+      "center_lon": 83.226043,
+      "bounds": {
+        "west": 83.224157,
+        "south": 17.68141,
+        "east": 83.227929,
+        "north": 17.685003
+      },
+      "geometry": {
+        "type": "Polygon",
+        "coordinates": [
+          [
+            [
+              83.224157,
+              17.68141
+            ],
+            [
+              83.227929,
+              17.68141
+            ],
+            [
+              83.227929,
+              17.685003
+            ],
+            [
+              83.224157,
+              17.685003
+            ],
+            [
+              83.224157,
+              17.68141
+            ]
+          ]
+        ]
+      },
+      "total_area_km2": 0.1709,
+      "valid_area_km2": 0.1209,
+      "changed_area_km2": 0.0627,
+      "changed_percent": 51.92,
+      "changed_pixels": 257,
+      "coverage_pct": 70.71,
+      "insufficient_observation": false,
+      "vegetation_loss_km2": 0.0491,
+      "urban_expansion_km2": 0.0627,
+      "water_loss_km2": 0.0,
+      "agricultural_loss_km2": 0.0137,
+      "dominant_change": "urban_expansion"
+    }
+  ]
+}

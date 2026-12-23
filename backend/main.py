@@ -9,10 +9,11 @@ import re
 import threading
 import time
 import uuid
+import httpx
 from pathlib import Path
 from typing import Any
 
-from fastapi import BackgroundTasks, FastAPI, File, HTTPException, Query, UploadFile
+from fastapi import BackgroundTasks, FastAPI, File, HTTPException, Path as ApiPath, Query, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, Response
 
@@ -146,6 +147,32 @@ def get_health() -> dict[str, Any]:
     }
 
 
+@app.get("/api/satellite/tiles/{z}/{x}/{y}.png", summary="Get a recent Sentinel-2 satellite map tile")
+async def get_satellite_tile(
+    z: int = ApiPath(ge=0, le=19),
+    x: int = ApiPath(ge=0),
+    y: int = ApiPath(ge=0),
+) -> Response:
+    tile_limit = 1 << z
+    if x >= tile_limit or y >= tile_limit:
+        raise HTTPException(status_code=404, detail="Satellite tile not found")
+
+    try:
+        tile = await asyncio.to_thread(ee_service.get_sentinel2_map_tile, z, x, y)
+    except ee_service.SatelliteTileError as exc:
+        logger.warning("Satellite tile unavailable: %s", exc)
+        raise HTTPException(
+            status_code=503,
+            detail="Satellite imagery is temporarily unavailable.",
+        ) from exc
+
+    return Response(
+        content=tile,
+        media_type="image/png",
+        headers={"Cache-Control": "public, max-age=900"},
+    )
+
+
 @app.get("/api/earth-engine/status")
 def get_earth_engine_status_endpoint() -> dict[str, Any]:
     return ee_service.get_earth_engine_status()
@@ -183,6 +210,30 @@ async def run_earth_engine_test_endpoint() -> dict[str, Any]:
 @app.get("/api/regions")
 def get_regions() -> dict[str, Any]:
     return {"regions": SUGGESTED_REGIONS}
+
+
+@app.get("/api/geocode")
+async def geocode_location(q: str = Query(..., min_length=2, max_length=120)) -> dict[str, Any]:
+    try:
+        async with httpx.AsyncClient(timeout=10.0, trust_env=True, follow_redirects=True) as client:
+            response = await client.get(
+                "https://nominatim.openstreetmap.org/search",
+                params={"q": q, "format": "jsonv2", "limit": 8, "addressdetails": 1},
+                headers={"User-Agent": "TerraLens-AI/1.0 (IGNITE 2026)"},
+            )
+            response.raise_for_status()
+            items = response.json()
+        results = []
+        for item in items:
+            results.append({
+                "name": item.get("display_name", "").split(",")[0],
+                "display_name": item.get("display_name", ""),
+                "latitude": float(item["lat"]),
+                "longitude": float(item["lon"]),
+            })
+        return {"results": results}
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"Geocoding unavailable: {exc.__class__.__name__}") from exc
 
 
 @app.get("/api/dates")

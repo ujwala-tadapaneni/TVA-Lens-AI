@@ -22,7 +22,7 @@ def _footer(canvas, doc) -> None:
     canvas.saveState()
     canvas.setFont("Helvetica", 8)
     canvas.setFillColor(SLATE)
-    canvas.drawString(40, 24, "TerraLens AI — Every Pixel Tells a Story | IGNITE 2026")
+    canvas.drawString(40, 24, "TVA Lens AI — Every Pixel Tells a Story | IGNITE 2026")
     canvas.drawRightString(A4[0] - 40, 24, f"Page {doc.page}")
     canvas.restoreState()
 
@@ -50,7 +50,7 @@ def build_analysis_pdf(analysis_id: str, force_rebuild: bool = False) -> Path:
     badge_label = "SIMULATED DEMONSTRATION" if is_sim else "GOOGLE EARTH ENGINE SATELLITE DATA"
 
     story = [
-        Paragraph("TerraLens AI — Land Transformation Report", title_style),
+        Paragraph("TVA Lens AI — Land Transformation Report", title_style),
         Paragraph(
             f"<font color='{badge_color}'><b>{badge_label}</b></font> &nbsp;|&nbsp; "
             f"<b>Analysis ID:</b> {analysis_id}",

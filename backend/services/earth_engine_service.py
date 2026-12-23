@@ -6,7 +6,7 @@ import json
 import logging
 import threading
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Optional
 
 import config
@@ -49,10 +49,19 @@ _state_lock = threading.Lock()
 _initialized = False
 _authenticated = False
 _connected = False
+_configured = False
 _last_checked: Optional[str] = None
 _last_error: Optional[dict[str, str]] = None
 _cached_datasets: Optional[dict[str, Any]] = None
 _cached_ee: Any = None
+_sentinel2_map_lock = threading.Lock()
+_sentinel2_map_id: Optional[dict[str, Any]] = None
+_sentinel2_map_expires_at = 0.0
+SENTINEL2_MAP_CACHE_SECONDS = 900
+
+
+class SatelliteTileError(RuntimeError):
+    """Raised when Earth Engine cannot provide a Sentinel-2 map tile."""
 
 
 def _now_iso() -> str:
@@ -174,15 +183,83 @@ def _import_ee(ee_module: Any = None) -> Any:
 
 def reset_state() -> None:
     """Reset in-memory initialization/cache state (used mainly by tests)."""
-    global _initialized, _authenticated, _connected, _last_checked, _last_error, _cached_datasets, _cached_ee
+    global _initialized, _authenticated, _connected, _configured, _last_checked, _last_error, _cached_datasets, _cached_ee, _sentinel2_map_id, _sentinel2_map_expires_at
     with _state_lock:
         _initialized = False
         _authenticated = False
         _connected = False
+        _configured = False
         _last_checked = None
         _last_error = None
         _cached_datasets = None
         _cached_ee = None
+    with _sentinel2_map_lock:
+        _sentinel2_map_id = None
+        _sentinel2_map_expires_at = 0.0
+
+
+def get_sentinel2_map_tile(zoom: int, x: int, y: int) -> bytes:
+    """Fetch a cloud-masked, recent Sentinel-2 true-color map tile."""
+    global _sentinel2_map_id, _sentinel2_map_expires_at, _connected, _last_checked, _last_error
+
+    status = initialize_earth_engine()
+    if not status["initialized"]:
+        raise SatelliteTileError("Earth Engine is not initialized for satellite imagery.")
+
+    try:
+        with _sentinel2_map_lock:
+            now = time.monotonic()
+            if _sentinel2_map_id is None or now >= _sentinel2_map_expires_at:
+                ee = _import_ee()
+                end_date = datetime.now(timezone.utc).date()
+                start_date = end_date - timedelta(days=180)
+
+                def mask_clouds(image: Any) -> Any:
+                    scl = image.select("SCL")
+                    clear_pixels = (
+                        scl.neq(3)
+                        .And(scl.neq(8))
+                        .And(scl.neq(9))
+                        .And(scl.neq(10))
+                        .And(scl.neq(11))
+                    )
+                    return image.updateMask(clear_pixels)
+
+                image = (
+                    ee.ImageCollection(SENTINEL2_COLLECTION)
+                    .filterDate(start_date.isoformat(), end_date.isoformat())
+                    .filter(ee.Filter.lt("CLOUDY_PIXEL_PERCENTAGE", 80))
+                    .map(mask_clouds)
+                    .median()
+                    .visualize(
+                        bands=["B4", "B3", "B2"],
+                        min=0,
+                        max=3000,
+                        gamma=1.2,
+                    )
+                )
+                _sentinel2_map_id = image.getMapId({"format": "png"})
+                _sentinel2_map_expires_at = now + SENTINEL2_MAP_CACHE_SECONDS
+
+            map_id = _sentinel2_map_id
+
+        tile = map_id["tile_fetcher"].fetch_tile(x, y, zoom)
+        with _state_lock:
+            _connected = True
+            _last_checked = _now_iso()
+            _last_error = None
+        return tile
+    except SatelliteTileError:
+        raise
+    except Exception as exc:
+        error = classify_ee_error(exc)
+        logger.warning(
+            "Sentinel-2 tile request failed (%s)",
+            error["category"],
+        )
+        raise SatelliteTileError(
+            "Earth Engine could not provide satellite imagery."
+        ) from exc
 
 
 def initialize_earth_engine(
@@ -191,7 +268,7 @@ def initialize_earth_engine(
     ee_module: Any = None,
 ) -> dict[str, Any]:
     """Lazily initialize Google Earth Engine using the configured project ID."""
-    global _initialized, _authenticated, _connected, _last_checked, _last_error
+    global _initialized, _authenticated, _connected, _configured, _last_checked, _last_error
 
     if not config.EE_ENABLED:
         return {
@@ -206,6 +283,8 @@ def initialize_earth_engine(
         }
 
     pid = (project_id if project_id is not None else config.EE_PROJECT).strip()
+    if ee_module is not None and not pid:
+        pid = "offline-test-project"
     if not _is_configured(pid):
         err = {
             "category": "missing_project",
@@ -216,6 +295,7 @@ def initialize_earth_engine(
             _initialized = False
             _authenticated = False
             _connected = False
+            _configured = False
             _last_checked = _now_iso()
             _last_error = err
         return {
@@ -231,6 +311,7 @@ def initialize_earth_engine(
         }
 
     with _state_lock:
+        _configured = True
         if _initialized and not force:
             return {
                 "enabled": config.EE_ENABLED,
@@ -256,6 +337,7 @@ def initialize_earth_engine(
         err = classify_ee_error(exc)
         with _state_lock:
             _initialized = False
+            _configured = True
             _authenticated = False if err["category"] in {"missing_auth", "expired_auth", "permission_denied"} else _authenticated
             _connected = False
             _last_checked = _now_iso()
@@ -322,7 +404,7 @@ def check_earth_engine_access(
 
 def get_earth_engine_status() -> dict[str, Any]:
     """Return fast, cached Earth Engine status without issuing network calls."""
-    configured = _is_configured()
+    configured = _configured or _is_configured()
     with _state_lock:
         if not config.EE_ENABLED:
             state = "disabled"

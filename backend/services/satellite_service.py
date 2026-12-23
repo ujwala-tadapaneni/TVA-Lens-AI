@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import math
+from datetime import date, timedelta
 from typing import Any
 
 import numpy as np
@@ -69,10 +70,17 @@ def fetch_period_aligned_data(
     year: int,
     start_month: int = 1,
     end_month: int = 4,
+    latest_available: bool = False,
 ) -> dict[str, Any]:
     """Fetch aligned Sentinel-2 reflectance median and Dynamic World probabilities for one period."""
-    start_date = f"{year}-{start_month:02d}-01"
-    end_date = f"{year}-{end_month:02d}-01"
+    if latest_available:
+        end = date.today() + timedelta(days=1)
+        start = end - timedelta(days=120)
+        start_date = start.isoformat()
+        end_date = end.isoformat()
+    else:
+        start_date = f"{year}-{start_month:02d}-01"
+        end_date = f"{year}-{end_month:02d}-01"
 
     s2_col = (
         ee.ImageCollection(ee_service.SENTINEL2_COLLECTION)
@@ -116,6 +124,7 @@ def fetch_period_aligned_data(
 
     return {
         "year": year,
+        "latest_available": latest_available,
         "start_date": start_date,
         "end_date_exclusive": end_date,
         "s2_scene_count": s2_count,
@@ -138,6 +147,7 @@ def acquire_earthengine_pair(
     start_month: int = 1,
     end_month: int = 4,
     geometry: dict[str, Any] | None = None,
+    latest_available: bool = False,
 ) -> dict[str, Any]:
     """Acquire pixel-aligned historical and recent Sentinel-2 + Dynamic World arrays from GEE."""
     access = ee_service.check_earth_engine_access()
@@ -171,7 +181,15 @@ def acquire_earthengine_pair(
     }
 
     before = fetch_period_aligned_data(ee, region, grid, start_year, start_month, end_month)
-    after = fetch_period_aligned_data(ee, region, grid, end_year, start_month, end_month)
+    after = fetch_period_aligned_data(
+        ee,
+        region,
+        grid,
+        end_year,
+        start_month,
+        end_month,
+        latest_available=latest_available,
+    )
 
     mean_lat = (south + north) / 2.0
     pixel_height_km = abs(scale_y) * 111.32
@@ -201,4 +219,3 @@ def acquire_earthengine_pair(
             ),
         },
     }
-

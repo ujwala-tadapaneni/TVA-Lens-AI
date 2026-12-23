@@ -93,6 +93,7 @@ def compute_cache_key(req: AnalyzeRequest, mode: str) -> str:
         "end_month": req.end_month,
         "min_prob": MIN_CLASS_PROBABILITY,
         "min_obs": MIN_VALID_OBSERVATIONS,
+        "latest_available": req.latest_available,
     }
     raw = json.dumps(payload, sort_keys=True)
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:16]
@@ -468,6 +469,7 @@ def run_analysis(analysis_id: str, req: AnalyzeRequest, mode: str | None = None)
                 start_month=req.start_month,
                 end_month=req.end_month,
                 geometry=req.geometry,
+                latest_available=req.latest_available,
             )
         elif active_mode == "simulated":
             acquired = _simulate_arrays(req, bounds, size)
@@ -696,6 +698,7 @@ def run_analysis(analysis_id: str, req: AnalyzeRequest, mode: str | None = None)
             "mode": active_mode,
             "pipeline_version": PIPELINE_VERSION,
             "source": acquired["source"],
+            "latest_available": req.latest_available,
             "crs": acquired["crs"],
             "bounds": bounds,
             "resolution_approx_m": acquired["resolution_approx_m"],
@@ -745,6 +748,16 @@ def run_analysis(analysis_id: str, req: AnalyzeRequest, mode: str | None = None)
             "start_year": req.start_year,
             "end_year": req.end_year,
             "radius_km": req.radius_km,
+            "latest_available": req.latest_available,
+            "before_period": {
+                "start_date": b_data["start_date"],
+                "end_date_exclusive": b_data["end_date_exclusive"],
+            },
+            "after_period": {
+                "start_date": a_data["start_date"],
+                "end_date_exclusive": a_data["end_date_exclusive"],
+                "s2_scene_count": a_data["s2_scene_count"],
+            },
             "generated_at": datetime.now(timezone.utc).isoformat(),
             "processing_duration_seconds": duration_s,
             "validation_status": "pending",

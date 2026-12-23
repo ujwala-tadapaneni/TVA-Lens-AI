@@ -1,0 +1,38 @@
+{
+  "location": "Visakhapatnam",
+  "latitude": 17.6868,
+  "longitude": 83.2185,
+  "start_year": 2019,
+  "end_year": 2026,
+  "radius_km": 1.0,
+  "geometry": {
+    "type": "Polygon",
+    "coordinates": [
+      [
+        [
+          83.218745169,
+          17.719236753
+        ],
+        [
+          83.218745169,
+          17.712713735
+        ],
+        [
+          83.247381254,
+          17.712713735
+        ],
+        [
+          83.247381254,
+          17.719236753
+        ],
+        [
+          83.218745169,
+          17.719236753
+        ]
+      ]
+    ]
+  },
+  "start_month": 1,
+  "end_month": 4,
+  "force_refresh": false
+}

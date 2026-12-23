@@ -1,7 +1,6 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
 import { motion } from "framer-motion";
 import {
   Activity,
@@ -41,51 +40,42 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { terraApi } from "@/lib/api";
+import { useAnalysisRestore } from "@/hooks/useAnalysisRestore";
 import { cn } from "@/lib/utils";
 import { useTerraStore } from "@/store/useTerraStore";
 
 function heatCellClass(value: number, isDiagonal: boolean): string {
-  if (isDiagonal) return "bg-[#00C8FF]/25 text-[#00C8FF] border-[#00C8FF]/40";
-  if (value >= 15) return "bg-red-500/30 text-red-200 border-red-500/40";
-  if (value >= 5) return "bg-amber-500/25 text-amber-200 border-amber-500/35";
-  if (value >= 2) return "bg-[#00E5A0]/15 text-[#00E5A0] border-[#00E5A0]/25";
+  if (isDiagonal && value > 0) return "bg-[#00C8FF]/25 text-[#00C8FF] border-[#00C8FF]/40";
+  if (value >= 0.1) return "bg-red-500/30 text-red-200 border-red-500/40";
+  if (value >= 0.01) return "bg-amber-500/25 text-amber-200 border-amber-500/35";
+  if (value > 0) return "bg-[#00E5A0]/15 text-[#00E5A0] border-[#00E5A0]/25";
   return "bg-[#060B14]/80 text-slate-400 border-[#203047]";
+}
+
+function formatValue(value: number | null | undefined, digits = 4): string {
+  return typeof value === "number" && Number.isFinite(value)
+    ? value.toFixed(digits)
+    : "Unavailable";
+}
+
+function formatPercent(
+  value: number | null | undefined,
+  sign = ""
+): string {
+  return typeof value === "number" && Number.isFinite(value)
+    ? `${sign}${value.toFixed(2)}%`
+    : "Unavailable";
 }
 
 export function DashboardView() {
   const results = useTerraStore((s) => s.results);
   const analysisId = useTerraStore((s) => s.analysisId);
-  const setAnalysisResults = useTerraStore((s) => s.setAnalysisResults);
   const setSelectedHotspotId = useTerraStore((s) => s.setSelectedHotspotId);
   const setMapState = useTerraStore((s) => s.setMapState);
+  const { restoring, restoreError, retryRestore, refreshAnalysis } =
+    useAnalysisRestore();
 
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-
-  const syncResults = async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      const fresh = await terraApi.results(analysisId);
-      setAnalysisResults(fresh);
-    } catch (err) {
-      setError(
-        err instanceof Error ? err.message : "Failed to fetch analytics telemetry."
-      );
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  useEffect(() => {
-    const timer = window.setTimeout(() => {
-      setLoading(false);
-    }, 280);
-    return () => window.clearTimeout(timer);
-  }, []);
-
-  if (loading) {
+  if (restoring) {
     return (
       <div className="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8">
         <SkeletonDashboard />
@@ -93,10 +83,35 @@ export function DashboardView() {
     );
   }
 
-  if (error) {
+  if (restoreError) {
     return (
       <div className="mx-auto max-w-4xl px-4 py-12 sm:px-6 lg:px-8">
-        <ErrorCard message={error} onRetry={() => void syncResults()} />
+        <ErrorCard message={restoreError} onRetry={retryRestore} />
+      </div>
+    );
+  }
+
+  if (!analysisId) {
+    return (
+      <div className="mx-auto flex min-h-[60vh] max-w-3xl flex-col items-center justify-center px-4 py-12 text-center">
+        <Badge
+          variant="outline"
+          className="border-[#00C8FF]/40 bg-[#00C8FF]/10 text-[#00C8FF]"
+        >
+          Environmental Analytics
+        </Badge>
+        <h1 className="mt-4 text-2xl font-bold tracking-tight text-white sm:text-3xl">
+          No analysis data yet
+        </h1>
+        <p className="mt-2 max-w-lg text-sm text-slate-400">
+          Run a land-cover analysis to populate dashboard statistics, charts,
+          and environmental change hotspots.
+        </p>
+        <Link href="/analysis" className="mt-6">
+          <Button className="bg-[#00E5A0] font-semibold text-[#060B14] hover:bg-[#00E5A0]/90">
+            Open GIS Workspace
+          </Button>
+        </Link>
       </div>
     );
   }
@@ -107,50 +122,50 @@ export function DashboardView() {
   const kpiCards = [
     {
       label: "Total Area",
-      value: `${metrics.totalAreaSqKm} km²`,
+      value: `${formatValue(metrics.totalAreaSqKm)} km²`,
       sub: `${results.location.name} AOI`,
       icon: Globe2,
       color: "text-white",
     },
     {
       label: "Changed Area",
-      value: `${metrics.changedAreaSqKm} km²`,
-      sub: `${metrics.changedAreaPct}% transformed`,
+      value: `${formatValue(metrics.changedAreaSqKm)} km²`,
+      sub: `${formatPercent(metrics.changedAreaPct)} transformed`,
       icon: Activity,
       color: "text-[#00C8FF]",
     },
     {
       label: "Vegetation Loss",
-      value: `-${metrics.vegetationLossSqKm} km²`,
-      sub: `-${metrics.vegetationLossPct}% canopy delta`,
+      value: `-${formatValue(metrics.vegetationLossSqKm)} km²`,
+      sub: `${formatPercent(metrics.vegetationLossPct, "-")} canopy delta`,
       icon: Trees,
       color: "text-[#00E5A0]",
     },
     {
       label: "Urban Expansion",
-      value: `+${metrics.urbanExpansionSqKm} km²`,
-      sub: `+${metrics.urbanExpansionPct}% built-up`,
+      value: `+${formatValue(metrics.urbanExpansionSqKm)} km²`,
+      sub: `${formatPercent(metrics.urbanExpansionPct, "+")} built-up`,
       icon: Building2,
       color: "text-red-400",
     },
     {
       label: "Water Loss",
-      value: `-${metrics.waterLossSqKm} km²`,
-      sub: `-${metrics.waterLossPct}% surface water`,
+      value: `-${formatValue(metrics.waterLossSqKm)} km²`,
+      sub: `${formatPercent(metrics.waterLossPct, "-")} surface water`,
       icon: Droplets,
       color: "text-[#00C8FF]",
     },
     {
       label: "Agriculture Loss",
-      value: `-${metrics.agricultureLossSqKm} km²`,
-      sub: `-${metrics.agricultureLossPct}% cropland`,
+      value: `-${formatValue(metrics.agricultureLossSqKm)} km²`,
+      sub: `${formatPercent(metrics.agricultureLossPct, "-")} cropland`,
       icon: Sprout,
       color: "text-amber-400",
     },
   ];
 
   const barChartData = classDistribution.map((c) => ({
-    name: c.label.split(" ")[0],
+    name: c.label,
     area: c.areaSqKm,
     changePct: c.changePct,
     color: c.color,
@@ -188,13 +203,14 @@ export function DashboardView() {
             type="button"
             variant="outline"
             size="sm"
-            onClick={() => void syncResults()}
+            onClick={() => void refreshAnalysis()}
+            disabled={restoring}
             className="gap-1.5 border-[#203047] bg-[#0B1220] text-xs text-slate-200"
           >
             <RefreshCw className="size-3.5" />
             <span>Refresh Data</span>
           </Button>
-          <Link href="/reports">
+          <Link href={`/reports?analysisId=${encodeURIComponent(analysisId)}`}>
             <Button
               size="sm"
               className="gap-1.5 bg-[#00E5A0] text-xs font-semibold text-[#060B14] hover:bg-[#00E5A0]/90"
@@ -252,7 +268,7 @@ export function DashboardView() {
                   strokeWidth={2}
                 >
                   {classDistribution.map((entry) => (
-                    <Cell key={entry.key} fill={entry.color} />
+                    <Cell key={entry.category ?? entry.key} fill={entry.color} />
                   ))}
                 </Pie>
                 <Tooltip
@@ -275,7 +291,7 @@ export function DashboardView() {
         <Card className="border-[#203047] bg-[#111C2E]/85 lg:col-span-7">
           <CardHeader className="pb-2">
             <CardTitle className="text-sm font-semibold text-white">
-              Class Area (km²) & Net Change (%)
+              End-Period Class Area (km²)
             </CardTitle>
           </CardHeader>
           <CardContent className="h-[300px]">
@@ -314,7 +330,7 @@ export function DashboardView() {
         <Card className="border-[#203047] bg-[#111C2E]/85 lg:col-span-6">
           <CardHeader className="pb-2">
             <CardTitle className="text-sm font-semibold text-white">
-              Multi-Year Land Cover Trajectory (km²)
+              Period Endpoint Land Cover Comparison (km²)
             </CardTitle>
           </CardHeader>
           <CardContent className="h-[310px]">
@@ -379,7 +395,7 @@ export function DashboardView() {
         <Card className="border-[#203047] bg-[#111C2E]/85 lg:col-span-6">
           <CardHeader className="pb-2">
             <CardTitle className="text-sm font-semibold text-white">
-              Class-to-Class Transition Matrix (% Retention & Shift)
+              Class-to-Class Transition Area (km²)
             </CardTitle>
           </CardHeader>
           <CardContent className="overflow-x-auto">
@@ -402,7 +418,7 @@ export function DashboardView() {
                 ];
                 return (
                   <div
-                    key={row.from}
+                    key={row.fromCategory ?? row.fromLabel}
                     className="grid grid-cols-6 items-center gap-1.5 text-xs"
                   >
                     <div className="font-medium text-slate-200">
@@ -418,7 +434,7 @@ export function DashboardView() {
                             heatCellClass(col.val, isDiag)
                           )}
                         >
-                          {col.val.toFixed(1)}%
+                          {col.val.toFixed(4)}
                         </div>
                       );
                     })}
@@ -469,10 +485,10 @@ export function DashboardView() {
                     {hs.areaSqKm} km²
                   </TableCell>
                   <TableCell className="font-mono text-xs text-amber-400">
-                    {hs.ndviDelta}
+                    {formatValue(hs.ndviDelta, 3)}
                   </TableCell>
                   <TableCell className="font-mono text-xs text-[#00C8FF]">
-                    {Math.round(hs.confidence * 100)}%
+                    {hs.confidence === null ? "Unavailable" : `${Math.round(hs.confidence * 100)}%`}
                   </TableCell>
                   <TableCell>
                     <Badge

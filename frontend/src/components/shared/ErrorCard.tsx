@@ -11,7 +11,7 @@ interface ErrorCardProps {
 }
 
 export function ErrorCard({
-  title = "Satellite Telemetry Interrupted",
+  title = "Analysis Request Interrupted",
   message,
   onRetry,
 }: ErrorCardProps) {
