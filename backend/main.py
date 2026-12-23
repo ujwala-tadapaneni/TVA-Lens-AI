@@ -127,20 +127,22 @@ def _background_runner(analysis_id: str, req: AnalyzeRequest, mode: str, owner: 
         logger.info("Starting %s analysis %s", mode, analysis_id)
         run_analysis(analysis_id, req, mode=mode)
         if CLOUD:
-            if _load_status(DATA_DIR / analysis_id)["status"] != "completed":
-                raise RuntimeError("Analysis failed")
+            st = _load_status(DATA_DIR / analysis_id)
+            if st["status"] != "completed":
+                raise RuntimeError(st.get("error") or "Analysis failed")
             save_snapshot(owner, analysis_id)
         logger.info("Finished %s analysis %s", mode, analysis_id)
-    except Exception:
+    except Exception as exc:
         if not CLOUD:
             raise
-        logger.error("Could not finish or store analysis %s", analysis_id)
+        reason = str(exc).strip()[:240] or "Processing or cloud storage failed."
+        logger.exception("Could not finish or store analysis %s: %s", analysis_id, reason)
         write_status(DATA_DIR / analysis_id, {
             "analysis_id": analysis_id, "status": "failed", "mode": mode,
-            "progress": 100, "stage": "Failed", "error": "Processing or cloud storage failed.",
+            "progress": 100, "stage": "Failed", "error": reason,
         })
         try:
-            CLOUD.failed(owner, analysis_id)
+            CLOUD.failed(owner, analysis_id, reason)
         except HTTPException:
             logger.error("Could not update remote status for %s", analysis_id)
     finally:
