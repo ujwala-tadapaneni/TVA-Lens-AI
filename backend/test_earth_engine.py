@@ -84,7 +84,7 @@ class _FakeEE:
         self.Geometry = SimpleNamespace(Point=lambda coords: SimpleNamespace(buffer=lambda r: ("buf", coords, r)))
         self.Reducer = SimpleNamespace(count=lambda: "count")
 
-    def Initialize(self, project=None):
+    def Initialize(self, project=None, credentials=None, **_kwargs):
         if self._init_exc:
             raise self._init_exc
 

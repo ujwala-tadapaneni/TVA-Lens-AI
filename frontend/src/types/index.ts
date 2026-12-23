@@ -1,4 +1,9 @@
-import type { Feature, FeatureCollection, Polygon } from "geojson";
+import type {
+  Feature,
+  FeatureCollection,
+  MultiPolygon,
+  Polygon,
+} from "geojson";
 
 export type LandCoverClass =
   | "vegetation"
@@ -18,7 +23,7 @@ export type LandCoverCategory =
   | "bare"
   | "snow_and_ice";
 
-export type DrawToolMode = "pan" | "rectangle" | "polygon" | "select";
+export type DrawToolMode = "pan" | "radius" | "polygon" | "select";
 
 export type LayerKey =
   | "trueColor"
@@ -123,13 +128,23 @@ export interface AnalysisSummaryMetrics {
   uncertainAreaSqKm?: number | null;
 }
 
+export interface AnalysisSelection {
+  mode: "radius" | "polygon";
+  geometry: Feature<Polygon>;
+  latitude: number;
+  longitude: number;
+  radiusKm: number | null;
+  areaSqKm: number;
+}
+
 export interface AnalysisResult {
   analysisId: string;
   location: GeoLocation;
   startYear: number;
   endYear: number;
-  radiusKm: number;
+  radiusKm: number | null;
   polygonAreaSqKm: number | null;
+  analysisSelection: AnalysisSelection | null;
   satelliteSource: string;
   cloudCoverPct: number | null;
   resolutionMeters: number;
@@ -141,9 +156,9 @@ export interface AnalysisResult {
   transitionMatrix: TransitionMatrixRow[];
   hotspots: ChangeHotspot[];
   overlays: {
-    changePolygons: FeatureCollection<Polygon>;
-    urbanPolygons: FeatureCollection<Polygon>;
-    waterPolygons: FeatureCollection<Polygon>;
+    changePolygons: FeatureCollection<Polygon | MultiPolygon>;
+    urbanPolygons: FeatureCollection<Polygon | MultiPolygon>;
+    waterPolygons: FeatureCollection<Polygon | MultiPolygon>;
     ndviGrid: FeatureCollection<Polygon>;
   };
   aiNarrative: string;
@@ -176,11 +191,12 @@ export interface AnalysisResult {
 
 export interface AnalyzeRequestPayload {
   locationId: string;
+  locationName?: string;
   latitude: number;
   longitude: number;
   startYear: number;
   endYear: number;
-  radiusKm: number;
+  radiusKm: number | null;
   aoiGeoJson?: Feature<Polygon> | null;
   latestAvailable?: boolean;
 }

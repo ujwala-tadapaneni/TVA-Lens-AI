@@ -68,15 +68,25 @@ DATA_MODE = parse_data_mode(os.getenv("DATA_MODE", "simulated"))
 EE_PROJECT = os.getenv("EE_PROJECT", "").strip()
 EE_ENABLED = parse_bool(os.getenv("EE_ENABLED"), default=True)
 EE_TIMEOUT_SECONDS = parse_positive_int(os.getenv("EE_TIMEOUT_SECONDS"), default=60, name="EE_TIMEOUT_SECONDS")
+GOOGLE_APPLICATION_CREDENTIALS = os.getenv("GOOGLE_APPLICATION_CREDENTIALS", "").strip()
 
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "").strip()
 GEMINI_MODEL = os.getenv("GEMINI_MODEL", "").strip()
 
 SUPABASE_URL = os.getenv("SUPABASE_URL", "").strip()
+SUPABASE_PUBLISHABLE_KEY = os.getenv("SUPABASE_PUBLISHABLE_KEY", "").strip()
+SUPABASE_SECRET_KEY = os.getenv("SUPABASE_SECRET_KEY", "").strip()
 SUPABASE_SERVICE_ROLE_KEY = os.getenv("SUPABASE_SERVICE_ROLE_KEY", "").strip()
 AWS_REGION = os.getenv("AWS_REGION", "ap-south-1").strip()
 AWS_S3_BUCKET = os.getenv("AWS_S3_BUCKET", "").strip()
 STORAGE_MODE = os.getenv("STORAGE_MODE", "local").strip().lower() or "local"
+SUPABASE_ARCHIVE_MAX_BYTES = parse_positive_int(
+    os.getenv("SUPABASE_ARCHIVE_MAX_BYTES"),
+    default=48 * 1024 * 1024,
+    name="SUPABASE_ARCHIVE_MAX_BYTES",
+)
+if SUPABASE_ARCHIVE_MAX_BYTES > 128 * 1024 * 1024:
+    raise ValueError("SUPABASE_ARCHIVE_MAX_BYTES must not exceed 128 MiB.")
 
 MIN_CLASS_PROBABILITY = parse_float_range(
     os.getenv("MIN_CLASS_PROBABILITY"), default=0.50, name="MIN_CLASS_PROBABILITY", lo=0.0, hi=1.0
@@ -91,7 +101,7 @@ ALLOWED_ORIGINS = [
     origin.strip() for origin in _raw_origins.split(",") if origin.strip()
 ]
 
-DATA_DIR = BASE_DIR / "data"
+DATA_DIR = BASE_DIR / (".terralens-private" if STORAGE_MODE == "supabase" else "data")
 DATA_DIR.mkdir(parents=True, exist_ok=True)
 DIAGNOSTICS_DIR = DATA_DIR / "diagnostics"
 DIAGNOSTICS_DIR.mkdir(parents=True, exist_ok=True)

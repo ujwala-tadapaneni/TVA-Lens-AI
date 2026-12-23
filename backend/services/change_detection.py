@@ -143,9 +143,15 @@ def compute_full_change_analysis(
     uncertain_mask: np.ndarray,
     pixel_area_km2: float,
     apply_noise_filter: bool = True,
+    selection_mask: np.ndarray | None = None,
 ) -> dict[str, Any]:
     """Compute 9x9 matrix, deduplicated unique changes, area metrics, and category masks."""
-    valid = valid_mask.astype(bool)
+    selected = (
+        selection_mask.astype(bool)
+        if selection_mask is not None
+        else np.ones(before.shape, dtype=bool)
+    )
+    valid = valid_mask.astype(bool) & selected
     uncertain = valid & uncertain_mask.astype(bool)
     confident_valid = valid & ~uncertain
 
@@ -202,7 +208,7 @@ def compute_full_change_analysis(
     masks["changed"] = changed_union
     masks["uncertain"] = uncertain
 
-    total_pixels = int(before.size)
+    total_pixels = int(selected.sum())
     valid_pixels = int(valid.sum())
     excluded_pixels = total_pixels - valid_pixels
     uncertain_pixels = int(uncertain.sum())
@@ -361,4 +367,3 @@ def render_overlay_png(mask: np.ndarray, layer_key: str) -> Image.Image:
     rgba = np.zeros((h, w, 4), dtype=np.uint8)
     rgba[mask] = rgba_c
     return Image.fromarray(rgba, mode="RGBA")
-

@@ -10,20 +10,32 @@ __pycache__/
 
 # Environment variables & secrets
 .env
+.env.local
+.env.production
+.env.development
 .env.*
 !.env.example
+!supabase.env.example
 
 # Generated backend data, imagery, reports, and temporary files
-backend/data/
+/data/
+/.terralens-private/
+/reports/
+/outputs/
+/cache/
 *.npz
 *.tmp
 *.log
 
 # Credentials & keys
-*service-account*.json
-credentials*.json
 *.pem
 *.key
+credentials.json
+*service-account*.json
+*service_account*.json
+google-credentials.json
+earth-engine-credentials.json
+credentials*.json
 
 # IDE / OS
 .vscode/

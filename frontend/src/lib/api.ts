@@ -1,5 +1,10 @@
 import axios from "axios";
+import { cloud, supabase } from "./supabase";
 import { PRESET_LOCATIONS } from "@/lib/constants";
+import {
+  createPolygonSelection,
+  createRadiusSelection,
+} from "@/lib/analysisSelection";
 import {
   DEFAULT_ANALYSIS_RESULT,
   generateMockAnalysis,
@@ -11,6 +16,7 @@ import {
 } from "@/lib/mockData";
 import type {
   AnalysisResult,
+  AnalysisSelection,
   AnalysisStatus,
   AnalysisStatusResponse,
   AnalyzeRequestPayload,
@@ -26,12 +32,53 @@ import type {
 
 const USE_MOCK = process.env.NEXT_PUBLIC_USE_MOCK === "true";
 
+function resolveApiBaseUrl(): string {
+  const configured = (process.env.NEXT_PUBLIC_API_URL || "").trim().replace(/\/$/, "");
+  const fallback = "http://localhost:8000";
+  const url = configured || fallback;
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    throw new Error("NEXT_PUBLIC_API_URL is not a valid URL.");
+  }
+  const isLocal = parsed.hostname === "localhost" || parsed.hostname === "127.0.0.1";
+  if (process.env.NODE_ENV === "production" && !isLocal && parsed.protocol !== "https:") {
+    throw new Error("NEXT_PUBLIC_API_URL must use HTTPS in production.");
+  }
+  return url;
+}
+
+const API_BASE_URL = resolveApiBaseUrl();
+
 const apiClient = axios.create({
-  baseURL: process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000",
+  baseURL: API_BASE_URL,
   timeout: 15000,
   headers: {
     "Content-Type": "application/json",
   },
+});
+
+apiClient.interceptors.request.use(async (config) => {
+  if (!cloud) return config;
+  const baseUrl = config.baseURL ?? API_BASE_URL;
+  const targetUrl = new URL(config.url ?? "", baseUrl);
+  if (targetUrl.origin !== new URL(baseUrl).origin) {
+    throw new Error("Refusing to send an authenticated request to another origin.");
+  }
+  if (targetUrl.pathname.startsWith("/api/") || targetUrl.pathname.startsWith("/outputs/")) {
+    if (!supabase) {
+      throw new Error("Supabase frontend settings are incomplete. Check the public URL and key.");
+    }
+    const { data, error } = await supabase.auth.getSession();
+    if (error) throw new Error("Unable to verify your sign-in session.");
+    if (data.session) {
+      config.headers.set("Authorization", `Bearer ${data.session.access_token}`);
+    } else if (targetUrl.pathname === "/api/analyze") {
+      throw new Error("Sign in before starting an analysis.");
+    }
+  }
+  return config;
 });
 
 apiClient.interceptors.response.use(
@@ -39,6 +86,14 @@ apiClient.interceptors.response.use(
   (error: unknown) => {
     if (axios.isAxiosError(error)) {
       const status = error.response?.status;
+      if (status === 401) {
+        return Promise.reject(new Error("Your sign-in session expired. Sign in again."));
+      }
+      if (status === 503 && cloud) {
+        return Promise.reject(
+          new Error("Saved analysis storage is unavailable. Check the backend Supabase configuration and retry.")
+        );
+      }
       if (status === 422) {
         const detail = error.response?.data?.detail;
         if (Array.isArray(detail)) {
@@ -61,10 +116,6 @@ apiClient.interceptors.response.use(
 
 const delay = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
-const API_BASE_URL = (
-  process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000"
-).replace(/\/$/, "");
-
 type RawClassStat = {
   area_km2?: number;
   percentage?: number;
@@ -78,7 +129,15 @@ type RawBackendResult = {
   longitude: number;
   start_year: number;
   end_year: number;
-  radius_km: number;
+  radius_km: number | null;
+  analysis_selection?: {
+    mode: "radius" | "polygon";
+    geometry: GeoJSON.Polygon;
+    latitude: number;
+    longitude: number;
+    radius_km: number | null;
+    area_km2: number;
+  };
   generated_at: string;
   source: string;
   changed_area_km2?: number;
@@ -137,7 +196,7 @@ type RawBackendHotspots = {
     rank: number;
     severity: string;
     bounds?: { west: number; south: number; east: number; north: number };
-    geometry?: GeoJSON.Polygon;
+    geometry?: GeoJSON.Polygon | GeoJSON.MultiPolygon;
     changed_percent?: number;
     confidence?: number;
     ndvi_delta?: number;
@@ -214,11 +273,7 @@ function mapLiveResult(
   metadata: RawBackendMetadata,
   payload?: AnalyzeRequestPayload
 ): AnalysisResult {
-  const matchingLocation = PRESET_LOCATIONS.find((item) =>
-    Math.abs(item.latitude - raw.latitude) < 0.01 &&
-    Math.abs(item.longitude - raw.longitude) < 0.01
-  );
-  const location: GeoLocation = matchingLocation ?? {
+  const location: GeoLocation = {
     id: payload?.locationId ?? raw.location.toLowerCase().replace(/[^a-z0-9]+/g, "-"),
     name: raw.location,
     region: "Custom AOI",
@@ -229,6 +284,36 @@ function mapLiveResult(
     description: "Custom satellite analysis area",
     biome: "Selected area",
   };
+  let analysisSelection: AnalysisSelection | null = null;
+  if (raw.analysis_selection) {
+    const selection = raw.analysis_selection;
+    analysisSelection = {
+      mode: selection.mode,
+      geometry: {
+        type: "Feature",
+        properties: {},
+        geometry: selection.geometry,
+      },
+      latitude: selection.latitude,
+      longitude: selection.longitude,
+      radiusKm: selection.radius_km,
+      areaSqKm: selection.area_km2,
+    };
+  } else if (payload?.aoiGeoJson) {
+    analysisSelection = createPolygonSelection(payload.aoiGeoJson);
+  } else if (payload && payload.radiusKm !== null) {
+    analysisSelection = createRadiusSelection(
+      payload.latitude,
+      payload.longitude,
+      payload.radiusKm
+    );
+  } else if (raw.radius_km !== null) {
+    analysisSelection = createRadiusSelection(
+      raw.latitude,
+      raw.longitude,
+      raw.radius_km
+    );
+  }
   const before = raw.land_cover_before ?? raw.land_cover_distribution?.before ?? {};
   const after = raw.land_cover_after ?? raw.land_cover_distribution?.after ?? {};
   const metric = (key: string, fallback?: number): number | null => {
@@ -372,20 +457,26 @@ function mapLiveResult(
         severity: hotspot.severity,
         changedPercent: hotspot.changed_percent ?? null,
       },
-      geometry: hotspot.geometry as GeoJSON.Polygon,
+      geometry: hotspot.geometry as GeoJSON.Polygon | GeoJSON.MultiPolygon,
     }));
-  const changePolygons: GeoJSON.FeatureCollection<GeoJSON.Polygon> = {
+  const changePolygons: GeoJSON.FeatureCollection<
+    GeoJSON.Polygon | GeoJSON.MultiPolygon
+  > = {
     type: "FeatureCollection",
     features: hotspotFeatures,
   };
-  const urbanPolygons: GeoJSON.FeatureCollection<GeoJSON.Polygon> = {
+  const urbanPolygons: GeoJSON.FeatureCollection<
+    GeoJSON.Polygon | GeoJSON.MultiPolygon
+  > = {
     type: "FeatureCollection",
     features: hotspotFeatures.filter((_, index) => {
       const hotspot = (hotspots.hotspots ?? [])[index];
       return Boolean(hotspot && (hotspot.urban_expansion_km2 ?? 0) > 0);
     }),
   };
-  const waterPolygons: GeoJSON.FeatureCollection<GeoJSON.Polygon> = {
+  const waterPolygons: GeoJSON.FeatureCollection<
+    GeoJSON.Polygon | GeoJSON.MultiPolygon
+  > = {
     type: "FeatureCollection",
     features: hotspotFeatures.filter((_, index) => {
       const hotspot = (hotspots.hotspots ?? [])[index];
@@ -413,7 +504,11 @@ function mapLiveResult(
     startYear: raw.start_year,
     endYear: raw.end_year,
     radiusKm: raw.radius_km,
-    polygonAreaSqKm: payload?.aoiGeoJson ? validArea : null,
+    analysisSelection,
+    polygonAreaSqKm:
+      analysisSelection?.mode === "polygon"
+        ? analysisSelection.areaSqKm
+        : null,
     satelliteSource: raw.latest_available
       ? `${raw.source || "Google Earth Engine"} — latest window ${afterDate ?? ""} to ${raw.after_period?.end_date_exclusive ?? ""}`
       : raw.source || "Google Earth Engine",
@@ -512,13 +607,118 @@ async function loadLiveAnalysis(
   ) {
     throw new Error("Geographic bounds are missing for this analysis's image layers.");
   }
+  if (cloud) {
+    const apiOrigin = new URL(API_BASE_URL).origin;
+    const imageEntries = Object.entries(result.comparisonAssets).filter(
+      (entry): entry is [string, string] => Boolean(entry[1])
+    );
+    const images = await Promise.all(
+      imageEntries.map(async ([key, src]) => {
+        const url = new URL(src, API_BASE_URL);
+        if (
+          url.origin !== apiOrigin ||
+          !url.pathname.startsWith(`/outputs/${analysisId}/`)
+        ) {
+          throw new Error("The analysis contains an unexpected image URL.");
+        }
+        const response = await apiClient.get<Blob>(url.pathname, {
+          responseType: "blob",
+          timeout: 60000,
+        });
+        return [key, response.data] as const;
+      })
+    );
+    Object.assign(
+      result.comparisonAssets,
+      Object.fromEntries(
+        images.map(([key, blob]) => [key, URL.createObjectURL(blob)])
+      )
+    );
+  }
   return result;
+}
+
+export interface HistoryPage {
+  count: number;
+  next_offset: number | null;
+  analyses: Array<{
+    analysis_id: string;
+    created_at: string;
+    finished_at?: string | null;
+    location: string;
+    status: "processing" | "completed" | "failed";
+    mode: "simulated" | "earthengine";
+    error_message?: string | null;
+    start_year: number;
+    end_year: number;
+    request_data: {
+      latitude: number;
+      longitude: number;
+      geometry?: GeoJSON.Polygon | null;
+      radius_km?: number | null;
+      selection_type?: "radius" | "polygon";
+      latest_available?: boolean;
+    };
+    total_area_km2?: number | null;
+    changed_area_km2?: number | null;
+    report_available: boolean;
+  }>;
 }
 
 const mockAnalysisCache = new Map<string, AnalysisResult>();
 mockAnalysisCache.set(DEFAULT_ANALYSIS_RESULT.analysisId, DEFAULT_ANALYSIS_RESULT);
 
 export const terraApi = {
+  async history(
+    offset: number,
+    filters: {
+      search?: string;
+      status?: string;
+      year?: number;
+      mode?: string;
+      selection_type?: string;
+    } = {}
+  ): Promise<HistoryPage> {
+    const params = Object.fromEntries(
+      Object.entries({ limit: 20, offset, ...filters }).filter(
+        ([, value]) => value !== "" && value !== undefined
+      )
+    );
+    return (await apiClient.get<HistoryPage>("/api/history", { params })).data;
+  },
+
+  async download(id: string, kind: "pdf" | "zip") {
+    const route =
+      kind === "pdf"
+        ? `/api/report/${encodeURIComponent(id)}`
+        : `/api/history/${encodeURIComponent(id)}/archive`;
+    const { data } = await apiClient.get<Blob>(route, {
+      responseType: "blob",
+      timeout: 120000,
+    });
+    const link = document.createElement("a");
+    link.download = `terralens-${id}.${kind}`;
+    link.href = URL.createObjectURL(data);
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    window.setTimeout(() => URL.revokeObjectURL(link.href), 30000);
+  },
+
+  async downloadCsv(id: string) {
+    const { data } = await apiClient.get<Blob>(
+      `/api/export/${encodeURIComponent(id)}/csv`,
+      { responseType: "blob" }
+    );
+    const link = document.createElement("a");
+    link.download = `terralens-${id}.csv`;
+    link.href = URL.createObjectURL(data);
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    window.setTimeout(() => URL.revokeObjectURL(link.href), 30000);
+  },
+
   isMockMode(): boolean {
     return USE_MOCK;
   },
@@ -588,18 +788,13 @@ export const terraApi = {
       mockAnalysisCache.set(result.analysisId, result);
       return { analysisId: result.analysisId, result };
     }
-    const location = PRESET_LOCATIONS.find((item) => item.id === payload.locationId);
-    const locationName =
-      location?.name ??
-      payload.locationId
-        .split("-")
-        .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
-        .join(" ");
     const geometry = payload.aoiGeoJson?.geometry ?? null;
     const { data: accepted } = await apiClient.post<{ analysis_id: string; status: string }>(
       "/api/analyze",
       {
-        location: locationName,
+        location:
+          payload.locationName?.trim() ||
+          (payload.aoiGeoJson ? "Polygon AOI" : "Radius AOI"),
         latitude: payload.latitude,
         longitude: payload.longitude,
         start_year: payload.startYear,

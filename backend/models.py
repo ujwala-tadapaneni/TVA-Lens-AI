@@ -136,7 +136,7 @@ class AnalyzeRequest(BaseModel):
     longitude: Optional[float] = Field(default=None, ge=-180.0, le=180.0)
     start_year: int = Field(..., ge=MIN_YEAR, le=MAX_YEAR)
     end_year: int = Field(..., ge=MIN_YEAR, le=MAX_YEAR)
-    radius_km: Optional[float] = Field(default=1.0)
+    radius_km: Optional[float] = Field(default=None, gt=0.0)
     geometry: Optional[dict[str, Any]] = None
     start_month: int = Field(default=1, ge=1, le=12)
     end_month: int = Field(default=4, ge=1, le=12)
@@ -156,8 +156,6 @@ class AnalyzeRequest(BaseModel):
 
         if self.geometry is not None:
             validate_geojson_polygon(self.geometry, enforce_area_limit=True)
-            if self.radius_km is None:
-                self.radius_km = 1.0
             if self.latitude is None or self.longitude is None:
                 ring = self.geometry["coordinates"][0]
                 lons = [float(pt[0]) for pt in ring]
