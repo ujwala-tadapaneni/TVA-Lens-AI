@@ -96,7 +96,6 @@ export function GisMap({ pixelInspectActive, clearTrigger }: GisMapProps) {
   const markersRef = useRef<Marker[]>([]);
   const hotspotElementsRef = useRef(new Map<string, HTMLButtonElement>());
   const inspectRef = useRef(pixelInspectActive);
-  const didMountLocationRef = useRef(false);
 
   const [mapReady, setMapReady] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
@@ -423,28 +422,15 @@ export function GisMap({ pixelInspectActive, clearTrigger }: GisMapProps) {
     };
   }, [mapReady]);
 
-  // Smoothly zoom IN to selectedLocation changes without parabolic zoom-out
+  // Fly to selectedLocation changes
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
-    if (!didMountLocationRef.current) {
-      didMountLocationRef.current = true;
-      return;
-    }
-    const targetBbox = turf.bbox(
-      turf.circle([selectedLocation.longitude, selectedLocation.latitude], 0.15, {
-        steps: 16,
-        units: "kilometers",
-      })
-    );
-    map.stop();
-    map.fitBounds(
-      [
-        [targetBbox[0], targetBbox[1]],
-        [targetBbox[2], targetBbox[3]],
-      ],
-      { padding: 24, maxZoom: 18, duration: 850, essential: true }
-    );
+    map.flyTo({
+      center: [selectedLocation.longitude, selectedLocation.latitude],
+      zoom: selectedLocation.zoom,
+      duration: 1100,
+    });
   }, [selectedLocation]);
 
   useEffect(() => {
@@ -687,11 +673,10 @@ export function GisMap({ pixelInspectActive, clearTrigger }: GisMapProps) {
       el.addEventListener("click", (evt) => {
         evt.stopPropagation();
         setSelectedHotspotId(hs.id);
-        map.easeTo({
+        map.flyTo({
           center: hs.coordinates,
-          zoom: Math.max(13, map.getZoom()),
-          duration: 650,
-          essential: true,
+          zoom: Math.max(12.5, map.getZoom()),
+          duration: 800,
         });
       });
 
@@ -807,19 +792,12 @@ export function GisMap({ pixelInspectActive, clearTrigger }: GisMapProps) {
                 );
                 return;
               }
-              const targetBbox = turf.bbox(
-                turf.circle([selectedLocation.longitude, selectedLocation.latitude], 0.15, {
-                  steps: 16,
-                  units: "kilometers",
-                })
-              );
-              map.fitBounds(
-                [
-                  [targetBbox[0], targetBbox[1]],
-                  [targetBbox[2], targetBbox[3]],
-                ],
-                { padding: 24, maxZoom: 18, duration: 700, essential: true }
-              );
+              map.flyTo({
+                center: [selectedLocation.longitude, selectedLocation.latitude],
+                zoom: selectedLocation.zoom,
+                bearing: 0,
+                pitch: 0,
+              });
             }}
             title="Re-center AOI"
             className="rounded-none border-b border-[#203047] text-slate-200 hover:bg-[#00C8FF]/15 hover:text-[#00C8FF]"

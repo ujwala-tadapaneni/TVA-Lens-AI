@@ -37,7 +37,6 @@ import { useTerraStore } from "@/store/useTerraStore";
 
 export function AnalysisSidebar() {
   const [searchQuery, setSearchQuery] = useState("");
-  const [searchingPlace, setSearchingPlace] = useState(false);
   const [backendLocations, setBackendLocations] = useState(PRESET_LOCATIONS);
   const [geocodedLocations, setGeocodedLocations] = useState<typeof PRESET_LOCATIONS>([]);
   const { runAnalysis } = useAnalysisRunner();
@@ -103,55 +102,6 @@ export function AnalysisSidebar() {
     );
   }, [backendLocations, geocodedLocations, searchQuery]);
 
-  const handlePlaceSearch = async () => {
-    const q = searchQuery.trim();
-    if (!q) return;
-    if (filteredLocations.length > 0 && filteredLocations[0].name.toLowerCase() === q.toLowerCase()) {
-      setSelectedLocation({ ...filteredLocations[0], zoom: 18 });
-      return;
-    }
-    setSearchingPlace(true);
-    try {
-      const resp = await fetch(
-        `https://nominatim.openstreetmap.org/search?format=json&limit=1&q=${encodeURIComponent(q)}`,
-        { headers: { Accept: "application/json" } }
-      );
-      if (!resp.ok) throw new Error("Geocoding failed");
-      const matches = (await resp.json()) as Array<{
-        place_id: number;
-        display_name: string;
-        lat: string;
-        lon: string;
-        type?: string;
-      }>;
-      if (!matches.length) {
-        if (filteredLocations.length > 0) {
-          setSelectedLocation({ ...filteredLocations[0], zoom: 18 });
-        }
-        return;
-      }
-      const m = matches[0];
-      const parts = m.display_name.split(",").map((p) => p.trim());
-      setSelectedLocation({
-        id: `search-${m.place_id}`,
-        name: parts[0] || q,
-        region: parts[1] || "Custom Region",
-        country: parts[parts.length - 1] || "",
-        latitude: Number(m.lat),
-        longitude: Number(m.lon),
-        zoom: 18,
-        description: m.display_name,
-        biome: m.type ? `Geocoded (${m.type})` : "Searched Location",
-      });
-    } catch {
-      if (filteredLocations.length > 0) {
-        setSelectedLocation({ ...filteredLocations[0], zoom: 18 });
-      }
-    } finally {
-      setSearchingPlace(false);
-    }
-  };
-
   const isRunning = analysisStatus === "processing";
 
   return (
@@ -171,32 +121,14 @@ export function AnalysisSidebar() {
           </Badge>
         </div>
 
-        <div className="relative flex gap-1.5">
-          <div className="relative flex-1">
-            <Search className="pointer-events-none absolute top-2.5 left-2.5 size-3.5 text-slate-500" />
-            <Input
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter") {
-                  e.preventDefault();
-                  void handlePlaceSearch();
-                }
-              }}
-              placeholder="Search place (e.g. Madhurawada)..."
-              className="h-8 border-[#203047] bg-[#060B14] pl-8 text-xs text-white placeholder:text-slate-500"
-            />
-          </div>
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            disabled={searchingPlace || !searchQuery.trim()}
-            onClick={() => void handlePlaceSearch()}
-            className="h-8 border-[#203047] bg-[#111C2E] px-2.5 text-xs text-[#00E5A0] hover:border-[#00E5A0]/50"
-          >
-            {searchingPlace ? <Loader2 className="size-3.5 animate-spin" /> : "Go"}
-          </Button>
+        <div className="relative">
+          <Search className="pointer-events-none absolute top-2.5 left-2.5 size-3.5 text-slate-500" />
+          <Input
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder="Filter region (e.g. Visakhapatnam)..."
+            className="h-8 border-[#203047] bg-[#060B14] pl-8 text-xs text-white placeholder:text-slate-500"
+          />
         </div>
 
         <div className="space-y-1">

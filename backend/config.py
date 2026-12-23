@@ -77,7 +77,6 @@ SUPABASE_URL = os.getenv("SUPABASE_URL", "").strip()
 SUPABASE_PUBLISHABLE_KEY = os.getenv("SUPABASE_PUBLISHABLE_KEY", "").strip()
 SUPABASE_SECRET_KEY = os.getenv("SUPABASE_SECRET_KEY", "").strip()
 SUPABASE_SERVICE_ROLE_KEY = os.getenv("SUPABASE_SERVICE_ROLE_KEY", "").strip()
-AUTH_SECRET = os.getenv("AUTH_SECRET", "").strip()
 AWS_REGION = os.getenv("AWS_REGION", "ap-south-1").strip()
 AWS_S3_BUCKET = os.getenv("AWS_S3_BUCKET", "").strip()
 STORAGE_MODE = os.getenv("STORAGE_MODE", "local").strip().lower() or "local"
@@ -98,10 +97,6 @@ MIN_VALID_OBSERVATIONS = parse_positive_int(
 CACHE_ENABLED = parse_bool(os.getenv("CACHE_ENABLED"), default=True)
 
 _raw_origins = os.getenv("ALLOWED_ORIGINS", "http://localhost:3000,http://127.0.0.1:3000")
-# Preserve existing local and custom domains when adding the hosted frontend.
-_frontend_origin = os.getenv("FRONTEND_ORIGIN", "").strip().rstrip("/")
-if _frontend_origin:
-    _raw_origins += "," + _frontend_origin
 ALLOWED_ORIGINS = [
     origin.strip() for origin in _raw_origins.split(",") if origin.strip()
 ]

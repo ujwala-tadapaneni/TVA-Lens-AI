@@ -222,33 +222,3 @@ class TimelineRequest(BaseModel):
                     raise ValueError(f"Year {y} is outside supported range {MIN_YEAR}-{MAX_YEAR}")
             self.years = sorted(set(self.years))
         return self
-
-
-class RegisterRequest(BaseModel):
-    """Request payload for creating a user account."""
-
-    email: str = Field(..., min_length=5, max_length=254)
-    password: str = Field(..., min_length=6, max_length=128)
-    full_name: str = Field(..., min_length=2, max_length=120)
-
-    @model_validator(mode="after")
-    def validate_email(self) -> "RegisterRequest":
-        self.email = self.email.strip().lower()
-        self.full_name = self.full_name.strip()
-        if "@" not in self.email or "." not in self.email.split("@")[-1]:
-            raise ValueError("Please provide a valid email address")
-        if not self.full_name:
-            raise ValueError("full_name must not be empty")
-        return self
-
-
-class LoginRequest(BaseModel):
-    """Request payload for user login."""
-
-    email: str = Field(..., min_length=5, max_length=254)
-    password: str = Field(..., min_length=1, max_length=128)
-
-    @model_validator(mode="after")
-    def normalize(self) -> "LoginRequest":
-        self.email = self.email.strip().lower()
-        return self

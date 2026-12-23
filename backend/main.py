@@ -13,7 +13,7 @@ import httpx
 from pathlib import Path
 from typing import Any
 
-from fastapi import APIRouter, Depends, Header, Request, BackgroundTasks, FastAPI, File, HTTPException, Path as ApiPath, Query, UploadFile
+from fastapi import APIRouter, Depends, Request, BackgroundTasks, FastAPI, File, HTTPException, Path as ApiPath, Query, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, Response
 
@@ -44,9 +44,9 @@ from config import (
     SUPPORTED_YEARS,
 )
 from supabase_history import History
-from models import AnalyzeRequest, BoundaryRequest, ChatRequest, LoginRequest, RegisterRequest, TimelineRequest
+from models import AnalyzeRequest, BoundaryRequest, ChatRequest, TimelineRequest
 from report import build_analysis_pdf
-from services import ai_service, auth_service, earth_engine_service as ee_service
+from services import ai_service, earth_engine_service as ee_service
 from services.validation_service import build_blind_review_pdf, evaluate_reference_csv
 
 logging.basicConfig(
@@ -127,70 +127,25 @@ def _background_runner(analysis_id: str, req: AnalyzeRequest, mode: str, owner: 
         logger.info("Starting %s analysis %s", mode, analysis_id)
         run_analysis(analysis_id, req, mode=mode)
         if CLOUD:
-            st = _load_status(DATA_DIR / analysis_id)
-            if st["status"] != "completed":
-                raise RuntimeError(st.get("error") or "Analysis failed")
+            if _load_status(DATA_DIR / analysis_id)["status"] != "completed":
+                raise RuntimeError("Analysis failed")
             save_snapshot(owner, analysis_id)
         logger.info("Finished %s analysis %s", mode, analysis_id)
-    except Exception as exc:
+    except Exception:
         if not CLOUD:
             raise
-        reason = str(exc).strip()[:240] or "Processing or cloud storage failed."
-        logger.exception("Could not finish or store analysis %s: %s", analysis_id, reason)
+        logger.error("Could not finish or store analysis %s", analysis_id)
         write_status(DATA_DIR / analysis_id, {
             "analysis_id": analysis_id, "status": "failed", "mode": mode,
-            "progress": 100, "stage": "Failed", "error": reason,
+            "progress": 100, "stage": "Failed", "error": "Processing or cloud storage failed.",
         })
         try:
-            CLOUD.failed(owner, analysis_id, reason)
+            CLOUD.failed(owner, analysis_id)
         except HTTPException:
             logger.error("Could not update remote status for %s", analysis_id)
     finally:
         with _jobs_lock:
             _active_jobs.discard(analysis_id)
-
-
-@app.api_route("/", methods=["GET", "HEAD"], include_in_schema=False)
-@app.get("/healthz", include_in_schema=False)
-def liveness() -> dict[str, str]:
-    """Fast process check independent of external APIs. Use /api/health for diagnostics."""
-    return {"service": config.APP_NAME, "status": "running", "health": "/api/health"}
-
-
-@app.post("/api/auth/register", status_code=201)
-def auth_register(req: RegisterRequest) -> dict[str, Any]:
-    """Create a new user account in Supabase `users` table (or local SQLite fallback)."""
-    try:
-        return auth_service.register_user(req.email, req.password, req.full_name)
-    except ValueError as exc:
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
-    except Exception as exc:
-        logger.exception("Registration failed")
-        raise HTTPException(status_code=503, detail="Authentication service unavailable") from exc
-
-
-@app.post("/api/auth/login")
-def auth_login(req: LoginRequest) -> dict[str, Any]:
-    """Authenticate an existing user account and return a bearer token."""
-    try:
-        return auth_service.login_user(req.email, req.password)
-    except PermissionError as exc:
-        raise HTTPException(status_code=401, detail=str(exc)) from exc
-    except Exception as exc:
-        logger.exception("Login failed")
-        raise HTTPException(status_code=503, detail="Authentication service unavailable") from exc
-
-
-@app.get("/api/auth/me")
-def auth_me(authorization: str = Header(default="")) -> dict[str, Any]:
-    """Return the authenticated user's profile from a bearer token."""
-    if not authorization.lower().startswith("bearer "):
-        raise HTTPException(status_code=401, detail="Missing bearer token")
-    token = authorization[7:].strip()
-    try:
-        return {"user": auth_service.get_current_user_from_token(token)}
-    except (ValueError, PermissionError) as exc:
-        raise HTTPException(status_code=401, detail=str(exc)) from exc
 
 
 @app.get("/api/health")
@@ -719,11 +674,11 @@ def post_chat(request: Request, req: ChatRequest) -> dict[str, Any]:
 
 
 @private.get("/api/report/{analysis_id}")
-def get_report(request: Request, analysis_id: str, rebuild: bool = Query(default=False)) -> Response:
+def get_report(request: Request, analysis_id: str) -> Response:
     if CLOUD:
         return download(request, "report", "application/pdf", "pdf")
     _require_completed(analysis_id)
-    pdf_path = build_analysis_pdf(analysis_id, force_rebuild=rebuild)
+    pdf_path = build_analysis_pdf(analysis_id)
     return FileResponse(
         path=str(pdf_path),
         media_type="application/pdf",
