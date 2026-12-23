@@ -180,11 +180,25 @@ class ArchiveTests(unittest.TestCase):
         shutil.rmtree(main.DATA_DIR/i)
         self.assertEqual(client.get("/api/timeline/"+i,headers=self.a).json(),r.json())
 
+    def test_earth_engine_denial_is_preserved_without_provider_details(self):
+        denied = {"connected": False, "error": {"category": "permission_denied", "message": "private upstream text"}}
+        with patch.object(main.config, "DATA_MODE", "earthengine"), patch.object(
+            main.ee_service, "check_earth_engine_access", return_value=denied
+        ), self.assertLogs(level="ERROR"):
+            i, status = self.run_job()
+        self.assertEqual(status, "failed")
+        self.assertFalse(self.objects)
+        message = self.rows[i]["error_message"]
+        self.assertIn("Earth Engine", message)
+        self.assertNotIn("private upstream text", message)
+        self.assertEqual(client.get("/api/status/" + i, headers=self.a).json()["error"], message)
+
     def test_partial_upload(self):
         self.fail_zip=True
         with self.assertLogs(level="ERROR"):
             i,status=self.run_job()
         self.assertEqual(status,"failed")
+        self.assertIn("could not be generated or saved", self.rows[i]["error_message"])
         self.assertEqual(len(self.objects),1)
         self.assertEqual(client.get("/api/report/"+i,headers=self.a).status_code,409)
         self.assertEqual(client.get("/api/results/"+i,headers=self.a).status_code,409)

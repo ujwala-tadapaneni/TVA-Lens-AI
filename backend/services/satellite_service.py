@@ -156,9 +156,7 @@ def acquire_earthengine_pair(
     access = ee_service.check_earth_engine_access()
     if not access["connected"]:
         err = access.get("error") or {}
-        raise RuntimeError(
-            f"Earth Engine is unavailable ({err.get('category', 'unknown')}): {err.get('message', 'not connected')}"
-        )
+        raise ee_service.EarthEngineUnavailable(err.get("category", "unavailable"))
 
     import ee  # type: ignore
 

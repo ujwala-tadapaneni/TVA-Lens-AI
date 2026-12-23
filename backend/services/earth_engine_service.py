@@ -62,6 +62,25 @@ _sentinel2_map_expires_at = 0.0
 SENTINEL2_MAP_CACHE_SECONDS = 900
 
 
+class EarthEngineUnavailable(RuntimeError):
+    """Only predefined messages may reach job status and saved history."""
+
+    messages = {
+        "unavailable": "Earth Engine is unavailable. Check the server configuration.",
+        "permission_denied": "Google denied Earth Engine access. Check the service account's Service Usage Consumer and Earth Engine Resource Viewer roles.",
+        "api_disabled": "Enable the Earth Engine API in the backend's Google Cloud project.",
+        "not_registered": "Check the Google Cloud project's Earth Engine registration and API status.",
+        "quota_exceeded": "Earth Engine quota exceeded. Try again later.",
+        "timeout": "Earth Engine timed out. Retry this search.",
+        "network_error": "Could not connect to Earth Engine. Retry this search.",
+        "missing_package": "The server is missing the Earth Engine package.",
+    }
+
+    def __init__(self, category: str):
+        self.category = category if category in self.messages else "unavailable"
+        super().__init__(self.messages[self.category])
+
+
 class SatelliteTileError(RuntimeError):
     """Raised when Earth Engine cannot provide a Sentinel-2 map tile."""
 
@@ -117,10 +136,15 @@ def classify_ee_error(exc: Exception) -> dict[str, str]:
             "action": "Run: .\\venv\\Scripts\\python.exe scripts/authenticate_earth_engine.py --reauth",
         }
     if "permission" in msg or "403" in msg or "caller does not have permission" in msg:
+        action = "Check Service Usage Consumer and Earth Engine Resource Viewer on the project for the backend identity."
+        if "serviceusage.services.use" in msg or "serviceusageconsumer" in msg or "user_project_denied" in msg:
+            action = "Grant Service Usage Consumer on the configured project to the backend identity."
+        elif "earthengine.computations.create" in msg:
+            action = "Grant Earth Engine Resource Viewer on the configured project to the backend identity."
         return {
             "category": "permission_denied",
-            "message": "The authenticated Google account lacks Earth Engine permission on the project.",
-            "action": "Verify IAM roles / Earth Engine access for the signed-in Google account on the configured project.",
+            "message": "Google denied Earth Engine access to the backend identity.",
+            "action": action,
         }
     if "quota" in msg or "429" in msg or "rate limit" in msg or "too many requests" in msg:
         return {
@@ -142,7 +166,7 @@ def classify_ee_error(exc: Exception) -> dict[str, str]:
         }
     return {
         "category": "unknown_error",
-        "message": raw[:300],
+        "message": "Unexpected error communicating with Earth Engine.",
         "action": "Inspect backend logs and verify Earth Engine configuration.",
     }
 

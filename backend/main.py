@@ -122,25 +122,39 @@ def save_snapshot(owner: str, analysis_id: str) -> None:
     CLOUD.finish(owner, folder, pdf, get_validation(analysis_id))
 
 
+def _public_failure(code: str | None) -> str:
+    # Never copy untrusted upstream exceptions into Supabase or polling responses.
+    if code == "snapshot_failed":
+        return "Analysis completed, but the report could not be generated or saved. Retry this search."
+    return ee_service.EarthEngineUnavailable.messages.get(code, "Analysis failed. Retry this search.")
+
+
 def _background_runner(analysis_id: str, req: AnalyzeRequest, mode: str, owner: str | None) -> None:
+    failure = "Analysis failed. Retry this search."
+    code = "analysis_failed"
     try:
         logger.info("Starting %s analysis %s", mode, analysis_id)
         run_analysis(analysis_id, req, mode=mode)
         if CLOUD:
-            if _load_status(DATA_DIR / analysis_id)["status"] != "completed":
-                raise RuntimeError("Analysis failed")
+            result = _load_status(DATA_DIR / analysis_id)
+            if result["status"] != "completed":
+                code = result.get("error_code", code)
+                failure = _public_failure(code)
+                raise RuntimeError(failure)
+            code = "snapshot_failed"
+            failure = _public_failure(code)
             save_snapshot(owner, analysis_id)
         logger.info("Finished %s analysis %s", mode, analysis_id)
     except Exception:
         if not CLOUD:
             raise
-        logger.error("Could not finish or store analysis %s", analysis_id)
+        logger.error("Analysis %s failed. %s", analysis_id, failure)
         write_status(DATA_DIR / analysis_id, {
             "analysis_id": analysis_id, "status": "failed", "mode": mode,
-            "progress": 100, "stage": "Failed", "error": "Processing or cloud storage failed.",
+            "progress": 100, "stage": "Failed", "error": failure, "error_code": code,
         })
         try:
-            CLOUD.failed(owner, analysis_id)
+            CLOUD.failed(owner, analysis_id, failure)
         except HTTPException:
             logger.error("Could not update remote status for %s", analysis_id)
     finally:
@@ -461,7 +475,9 @@ def get_status(request: Request, analysis_id: str) -> dict[str, Any]:
                         save_snapshot(request.state.owner, analysis_id)
                     except Exception:
                         logger.error("Could not recover completed analysis %s", analysis_id)
-                        CLOUD.failed(request.state.owner, analysis_id)
+                        CLOUD.failed(request.state.owner, analysis_id, _public_failure("snapshot_failed"))
+                elif local and local.get("status") == "failed":
+                    CLOUD.failed(request.state.owner, analysis_id, _public_failure(local.get("error_code")))
                 else:
                     CLOUD.failed(request.state.owner, analysis_id)
                     if local_dir.exists():
@@ -477,8 +493,10 @@ def get_status(request: Request, analysis_id: str) -> dict[str, Any]:
                 state = row["status"]
         if state == "processing" and (DATA_DIR / analysis_id / "status.json").exists():
             local = _load_status(DATA_DIR / analysis_id)
-            if local["status"] in ("processing", "failed"):
+            if local["status"] == "processing":
                 return local
+            if local["status"] == "failed":
+                return {**local, "error": _public_failure(local.get("error_code"))}
         return {"analysis_id": analysis_id, "mode": row["mode"], "status": state,
                 "progress": 98 if state == "processing" else 100,
                 "stage": "Saving analysis" if state == "processing" else state.title(),

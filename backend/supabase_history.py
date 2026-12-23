@@ -236,9 +236,8 @@ class History:
         if not rows:
             raise HTTPException(503,"Could not save history")
 
-    def failed(self, owner: str, key: str) -> None:
-        self.update(owner,key,{"status":"failed","finished_at":timestamp(),
-                    "error_message":"Processing or saving failed. Retry this search."})
+    def failed(self, owner: str, key: str, message: str = "Analysis interrupted. Retry this search.") -> None:
+        self.update(owner, key, {"status": "failed", "finished_at": timestamp(), "error_message": message})
 
     def finish(
         self,
