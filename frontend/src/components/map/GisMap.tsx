@@ -431,7 +431,7 @@ export function GisMap({ pixelInspectActive, clearTrigger }: GisMapProps) {
       didMountLocationRef.current = true;
       return;
     }
-    const targetZoom = Math.max(selectedLocation.zoom, 12.5);
+    const targetZoom = Math.max(selectedLocation.zoom, 16);
     map.stop();
     map.easeTo({
       center: [selectedLocation.longitude, selectedLocation.latitude],
@@ -803,7 +803,7 @@ export function GisMap({ pixelInspectActive, clearTrigger }: GisMapProps) {
               }
               map.easeTo({
                 center: [selectedLocation.longitude, selectedLocation.latitude],
-                zoom: Math.max(selectedLocation.zoom, 12.5),
+                zoom: Math.max(selectedLocation.zoom, 16),
                 bearing: 0,
                 pitch: 0,
                 duration: 700,
