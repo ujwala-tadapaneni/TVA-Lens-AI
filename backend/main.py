@@ -9,6 +9,7 @@ import re
 import threading
 import time
 import uuid
+from datetime import datetime, timedelta, timezone
 import httpx
 from pathlib import Path
 from typing import Any
@@ -470,7 +471,16 @@ def get_status(request: Request, analysis_id: str) -> dict[str, Any]:
             status_path = local_dir / "status.json"
             local = _load_status(local_dir) if status_path.exists() else None
             if not active:
-                if local and local.get("status") == "completed":
+                # During a rolling deploy, the previous worker can still be saving
+                # a job. Allow the frontend's 12-minute polling window to elapse.
+                created = datetime.fromisoformat(row["created_at"].replace("Z", "+00:00"))
+                if not local and datetime.now(timezone.utc) - created < timedelta(minutes=12):
+                    return {"analysis_id": analysis_id, "mode": row["mode"], "status": "processing",
+                            "stage": "Waiting for analysis results", "progress": 0, "error": None}
+                row = CLOUD.find(request.state.owner, analysis_id)
+                if row["status"] != "processing":
+                    state = row["status"]
+                elif local and local.get("status") == "completed":
                     try:
                         save_snapshot(request.state.owner, analysis_id)
                     except Exception:
@@ -489,8 +499,9 @@ def get_status(request: Request, analysis_id: str) -> dict[str, Any]:
                             "stage": "Failed",
                             "error": "The interrupted analysis can be retried.",
                         })
-                row = CLOUD.find(request.state.owner, analysis_id)
-                state = row["status"]
+                if state == "processing":
+                    row = CLOUD.find(request.state.owner, analysis_id)
+                    state = row["status"]
         if state == "processing" and (DATA_DIR / analysis_id / "status.json").exists():
             local = _load_status(DATA_DIR / analysis_id)
             if local["status"] == "processing":

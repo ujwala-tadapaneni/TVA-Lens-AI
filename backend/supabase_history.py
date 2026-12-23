@@ -237,7 +237,11 @@ class History:
             raise HTTPException(503,"Could not save history")
 
     def failed(self, owner: str, key: str, message: str = "Analysis interrupted. Retry this search.") -> None:
-        self.update(owner, key, {"status": "failed", "finished_at": timestamp(), "error_message": message})
+        # A stale poll on another worker must never reverse a completed upload.
+        self.call("PATCH", TABLE, params={
+            "analysis_id": "eq." + key, "owner_id": "eq." + owner, "status": "eq.processing",
+        }, json={"status": "failed", "finished_at": timestamp(), "error_message": message},
+            headers={"Prefer": "return=minimal"})
 
     def finish(
         self,
