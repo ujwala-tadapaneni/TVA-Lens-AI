@@ -1,4 +1,9 @@
-import type { Feature, FeatureCollection, Polygon } from "geojson";
+import type {
+  Feature,
+  FeatureCollection,
+  MultiPolygon,
+  Polygon,
+} from "geojson";
 
 export type LandCoverClass =
   | "vegetation"
@@ -7,7 +12,18 @@ export type LandCoverClass =
   | "agriculture"
   | "barren";
 
-export type DrawToolMode = "pan" | "rectangle" | "polygon" | "select";
+export type LandCoverCategory =
+  | "water"
+  | "trees"
+  | "grass"
+  | "flooded_vegetation"
+  | "crops"
+  | "shrub_and_scrub"
+  | "built"
+  | "bare"
+  | "snow_and_ice";
+
+export type DrawToolMode = "pan" | "radius" | "polygon" | "select";
 
 export type LayerKey =
   | "trueColor"
@@ -43,10 +59,12 @@ export interface LayerConfig {
 
 export interface LandClassBreakdown {
   key: LandCoverClass;
+  category?: LandCoverCategory;
   label: string;
   areaSqKm: number;
+  beforeAreaSqKm?: number;
   sharePct: number;
-  changePct: number;
+  changePct: number | null;
   color: string;
 }
 
@@ -57,18 +75,20 @@ export interface AnnualTrendPoint {
   water: number;
   agriculture: number;
   barren: number;
-  ndviMean: number;
-  ndbiMean: number;
+  ndviMean: number | null;
+  ndbiMean: number | null;
 }
 
 export interface TransitionMatrixRow {
   from: LandCoverClass;
+  fromCategory?: LandCoverCategory;
   fromLabel: string;
   vegetation: number;
   urban: number;
   water: number;
   agriculture: number;
   barren: number;
+  toValues?: Partial<Record<LandCoverCategory, number>>;
 }
 
 export interface ChangeHotspot {
@@ -76,28 +96,45 @@ export interface ChangeHotspot {
   zoneName: string;
   coordinates: [number, number];
   transitionType: string;
-  fromClass: LandCoverClass;
-  toClass: LandCoverClass;
+  fromClass: LandCoverClass | null;
+  toClass: LandCoverClass | null;
   areaSqKm: number;
   severity: "Critical" | "High" | "Moderate" | "Low";
-  confidence: number;
-  ndviDelta: number;
+  confidence: number | null;
+  ndviDelta: number | null;
   detectedYear: number;
   summary: string;
 }
 
 export interface AnalysisSummaryMetrics {
   totalAreaSqKm: number;
+  validAreaSqKm?: number | null;
+  validCoveragePct?: number | null;
+  unchangedAreaSqKm?: number | null;
   changedAreaSqKm: number;
-  changedAreaPct: number;
+  changedAreaPct: number | null;
   vegetationLossSqKm: number;
-  vegetationLossPct: number;
+  vegetationGainSqKm?: number | null;
+  vegetationLossPct: number | null;
   urbanExpansionSqKm: number;
-  urbanExpansionPct: number;
+  urbanExpansionPct: number | null;
   waterLossSqKm: number;
-  waterLossPct: number;
+  waterGainSqKm?: number | null;
+  waterLossPct: number | null;
   agricultureLossSqKm: number;
-  agricultureLossPct: number;
+  agricultureGainSqKm?: number | null;
+  agricultureLossPct: number | null;
+  bareChangeSqKm?: number | null;
+  uncertainAreaSqKm?: number | null;
+}
+
+export interface AnalysisSelection {
+  mode: "radius" | "polygon";
+  geometry: Feature<Polygon>;
+  latitude: number;
+  longitude: number;
+  radiusKm: number | null;
+  areaSqKm: number;
 }
 
 export interface AnalysisResult {
@@ -105,29 +142,49 @@ export interface AnalysisResult {
   location: GeoLocation;
   startYear: number;
   endYear: number;
-  radiusKm: number;
+  radiusKm: number | null;
   polygonAreaSqKm: number | null;
+  analysisSelection: AnalysisSelection | null;
   satelliteSource: string;
-  cloudCoverPct: number;
+  cloudCoverPct: number | null;
   resolutionMeters: number;
   generatedAt: string;
   metrics: AnalysisSummaryMetrics;
   classDistribution: LandClassBreakdown[];
+  transitionCategories?: LandCoverCategory[];
   annualTrend: AnnualTrendPoint[];
   transitionMatrix: TransitionMatrixRow[];
   hotspots: ChangeHotspot[];
   overlays: {
-    changePolygons: FeatureCollection<Polygon>;
-    urbanPolygons: FeatureCollection<Polygon>;
-    waterPolygons: FeatureCollection<Polygon>;
+    changePolygons: FeatureCollection<Polygon | MultiPolygon>;
+    urbanPolygons: FeatureCollection<Polygon | MultiPolygon>;
+    waterPolygons: FeatureCollection<Polygon | MultiPolygon>;
     ndviGrid: FeatureCollection<Polygon>;
   };
   aiNarrative: string;
+  dataMode?: string;
+  limitations?: string[];
+  observationDates?: {
+    before: string | null;
+    after: string | null;
+  };
+  imageBounds?: {
+    west: number;
+    south: number;
+    east: number;
+    north: number;
+  } | null;
   comparisonAssets: {
     beforeImageUrl: string;
     afterImageUrl: string;
     ndviBeforeUrl: string;
     ndviAfterUrl: string;
+    ndwiBeforeUrl?: string;
+    ndwiAfterUrl?: string;
+    ndbiBeforeUrl?: string;
+    ndbiAfterUrl?: string;
+    classesBeforeUrl?: string;
+    classesAfterUrl?: string;
     changeOverlayUrl: string;
   };
 }
@@ -139,8 +196,9 @@ export interface AnalyzeRequestPayload {
   longitude: number;
   startYear: number;
   endYear: number;
-  radiusKm: number;
+  radiusKm: number | null;
   aoiGeoJson?: Feature<Polygon> | null;
+  latestAvailable?: boolean;
 }
 
 export interface AnalysisStatusResponse {
@@ -154,30 +212,32 @@ export interface AnalysisStatusResponse {
 export interface PixelInspectionResult {
   latitude: number;
   longitude: number;
-  classBefore: LandCoverClass;
-  classAfter: LandCoverClass;
-  ndviBefore: number;
-  ndviAfter: number;
-  ndwiBefore: number;
-  ndwiAfter: number;
-  ndbiBefore: number;
-  ndbiAfter: number;
-  confidence: number;
-  elevationMeters: number;
+  classBefore: LandCoverClass | null;
+  classAfter: LandCoverClass | null;
+  ndviBefore: number | null;
+  ndviAfter: number | null;
+  ndwiBefore: number | null;
+  ndwiAfter: number | null;
+  ndbiBefore: number | null;
+  ndbiAfter: number | null;
+  confidence: number | null;
+  elevationMeters: number | null;
   zoneLabel: string;
 }
 
 export interface ValidationMetrics {
+  status?: string;
+  message?: string;
   modelName: string;
   backbone: string;
   datasetName: string;
   sampleCount: number;
-  accuracy: number;
-  precision: number;
-  recall: number;
-  f1Score: number;
-  iou: number;
-  kappa: number;
+  accuracy: number | null;
+  precision: number | null;
+  recall: number | null;
+  f1Score: number | null;
+  iou: number | null;
+  kappa: number | null;
   classes: LandCoverClass[];
   classLabels: string[];
   confusionMatrix: number[][];
@@ -213,9 +273,9 @@ export interface ReportPayload {
   recommendations: string[];
   analysis: AnalysisResult;
   validationSnapshot: {
-    accuracy: number;
-    f1Score: number;
-    iou: number;
+    accuracy: number | null;
+    f1Score: number | null;
+    iou: number | null;
   };
 }
 

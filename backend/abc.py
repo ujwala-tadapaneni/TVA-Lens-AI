@@ -1,11 +1,15 @@
+"""Standalone Earth Engine connectivity smoke-check."""
+
 import ee
 
-ee.Initialize(project="tva-lens-ai")
+from config import EE_PROJECT
 
-image = ee.ImageCollection(
-    "COPERNICUS/S2_SR_HARMONIZED"
-)
+
+if not EE_PROJECT:
+    raise SystemExit("EE_PROJECT is not configured. Set it in backend/.env.")
+
+ee.Initialize(project=EE_PROJECT)
+collection = ee.ImageCollection("COPERNICUS/S2_SR_HARMONIZED")
 
 print("Earth Engine connected successfully")
-
-print(image.first().get("system:index").getInfo())
+print(collection.first().get("system:index").getInfo())

@@ -51,7 +51,7 @@ const FEATURES = [
   {
     title: "Explainable AI",
     description:
-      "Transparent validation benchmarks (IoU, F1, Confusion Matrix) paired with a context-aware TerraLens AI Copilot.",
+      "Transparent validation benchmarks (IoU, F1, Confusion Matrix) paired with a context-aware TVA Lens AI Copilot.",
     icon: BrainCircuit,
     accent: "text-[#00C8FF]",
     borderHover: "hover:border-[#00C8FF]/50",

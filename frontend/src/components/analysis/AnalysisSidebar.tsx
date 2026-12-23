@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   Calendar,
   Compass,
@@ -32,12 +32,43 @@ import {
   RADIUS_OPTIONS_KM,
 } from "@/lib/constants";
 import { cn } from "@/lib/utils";
+import { terraApi } from "@/lib/api";
 import { useTerraStore } from "@/store/useTerraStore";
 
 export function AnalysisSidebar() {
   const [searchQuery, setSearchQuery] = useState("");
   const [searchingPlace, setSearchingPlace] = useState(false);
+  const [backendLocations, setBackendLocations] = useState(PRESET_LOCATIONS);
+  const [geocodedLocations, setGeocodedLocations] = useState<typeof PRESET_LOCATIONS>([]);
   const { runAnalysis } = useAnalysisRunner();
+
+  useEffect(() => {
+    let active = true;
+    terraApi.regions()
+      .then((locations) => {
+        if (active) setBackendLocations(locations);
+      })
+      .catch(() => {
+        if (active) setBackendLocations(PRESET_LOCATIONS);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    const query = searchQuery.trim();
+    if (query.length < 2) {
+      queueMicrotask(() => setGeocodedLocations([]));
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      void terraApi.geocode(query)
+        .then(setGeocodedLocations)
+        .catch(() => setGeocodedLocations([]));
+    }, 500);
+    return () => window.clearTimeout(timer);
+  }, [searchQuery]);
 
   const selectedLocation = useTerraStore((s) => s.selectedLocation);
   const startYear = useTerraStore((s) => s.startYear);
@@ -45,6 +76,8 @@ export function AnalysisSidebar() {
   const radiusKm = useTerraStore((s) => s.radiusKm);
   const drawMode = useTerraStore((s) => s.drawMode);
   const drawnAreaSqKm = useTerraStore((s) => s.drawnAreaSqKm);
+  const analysisSelection = useTerraStore((s) => s.analysisSelection);
+  const latestAvailable = useTerraStore((s) => s.latestAvailable);
   const layers = useTerraStore((s) => s.layers);
   const analysisStatus = useTerraStore((s) => s.analysisStatus);
   const progress = useTerraStore((s) => s.progress);
@@ -53,20 +86,22 @@ export function AnalysisSidebar() {
   const setSelectedLocation = useTerraStore((s) => s.setSelectedLocation);
   const setYears = useTerraStore((s) => s.setYears);
   const setRadiusKm = useTerraStore((s) => s.setRadiusKm);
+  const setLatestAvailable = useTerraStore((s) => s.setLatestAvailable);
   const setDrawMode = useTerraStore((s) => s.setDrawMode);
   const toggleLayer = useTerraStore((s) => s.toggleLayer);
   const setLayerOpacity = useTerraStore((s) => s.setLayerOpacity);
 
   const filteredLocations = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    if (!q) return PRESET_LOCATIONS;
-    return PRESET_LOCATIONS.filter(
+    if (!q) return backendLocations;
+    if (geocodedLocations.length > 0) return geocodedLocations;
+    return backendLocations.filter(
       (loc) =>
         loc.name.toLowerCase().includes(q) ||
         loc.region.toLowerCase().includes(q) ||
         loc.biome.toLowerCase().includes(q)
     );
-  }, [searchQuery]);
+  }, [backendLocations, geocodedLocations, searchQuery]);
 
   const handlePlaceSearch = async () => {
     const q = searchQuery.trim();
@@ -253,6 +288,18 @@ export function AnalysisSidebar() {
         </div>
       </section>
 
+      <section className="flex items-center justify-between rounded-lg border border-[#203047] bg-[#111C2E]/60 px-3 py-2.5">
+        <div>
+          <p className="text-xs font-medium text-slate-200">Latest usable observation</p>
+          <p className="mt-0.5 text-[10px] text-slate-500">Compare against the most recent clear Sentinel-2 composite</p>
+        </div>
+        <Switch
+          checked={latestAvailable}
+          onCheckedChange={setLatestAvailable}
+          aria-label="Use latest usable satellite observation"
+        />
+      </section>
+
       {/* Radius & Draw Polygon */}
       <section className="space-y-2.5">
         <div className="flex items-center justify-between">
@@ -268,7 +315,10 @@ export function AnalysisSidebar() {
             <button
               key={r}
               type="button"
-              onClick={() => setRadiusKm(r)}
+              onClick={() => {
+                setRadiusKm(r);
+                setDrawMode("radius");
+              }}
               className={cn(
                 "rounded-md border py-1 font-mono text-[11px] transition-colors",
                 radiusKm === r
@@ -280,6 +330,10 @@ export function AnalysisSidebar() {
             </button>
           ))}
         </div>
+        <p className="text-[10px] leading-relaxed text-slate-500">
+          Search only moves the map. Choose a radius and click the map to set its
+          center, or draw a polygon; analysis uses only that plotted area.
+        </p>
 
         <Button
           type="button"
@@ -310,7 +364,7 @@ export function AnalysisSidebar() {
         <Button
           type="button"
           onClick={() => void runAnalysis()}
-          disabled={isRunning}
+          disabled={isRunning || !analysisSelection}
           className="h-10 w-full gap-2 rounded-xl bg-[#00E5A0] text-xs font-semibold text-[#060B14] shadow-[0_0_20px_rgba(0,229,160,0.25)] hover:bg-[#00E5A0]/90"
         >
           {isRunning ? (
@@ -325,6 +379,12 @@ export function AnalysisSidebar() {
             </>
           )}
         </Button>
+
+        {!analysisSelection && !isRunning && (
+          <p className="text-[10px] text-amber-300/80">
+            Plot a radius or finish a polygon on the map to enable analysis.
+          </p>
+        )}
 
         {isRunning && (
           <div className="space-y-1.5 rounded-lg border border-[#203047] bg-[#060B14] p-2.5">

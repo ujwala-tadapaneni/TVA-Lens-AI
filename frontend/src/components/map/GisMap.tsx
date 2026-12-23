@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import * as turf from "@turf/turf";
 import type { Feature, Polygon } from "geojson";
 import {
+  AttributionControl,
   Map as MapLibreMap,
   Marker,
   Popup,
@@ -11,8 +12,12 @@ import {
   type GeoJSONSource,
   type MapMouseEvent,
   type StyleSpecification,
+  type ImageSource,
+  setWorkerUrl,
 } from "maplibre-gl";
 import "maplibre-gl/dist/maplibre-gl.css";
+
+setWorkerUrl("/maplibre-gl-worker.mjs");
 import {
   Crosshair,
   Maximize2,
@@ -25,7 +30,6 @@ import { toast } from "sonner";
 import {
   TerraDraw,
   TerraDrawPolygonMode,
-  TerraDrawRectangleMode,
   TerraDrawRenderMode,
   TerraDrawSelectMode,
 } from "terra-draw";
@@ -48,44 +52,41 @@ const EMPTY_FC: GeoJSON.FeatureCollection = {
 const BASEMAP_STYLE: StyleSpecification = {
   version: 8,
   sources: {
-    cartoDark: {
-      type: "raster",
-      tiles: [
-        "https://a.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}.png",
-        "https://b.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}.png",
-      ],
-      tileSize: 256,
-      attribution: "© OpenStreetMap contributors © CARTO",
-    },
     esriSatellite: {
       type: "raster",
       tiles: [
         "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
       ],
       tileSize: 256,
-      attribution: "Esri World Imagery",
+      minzoom: 0,
+      maxzoom: 23,
+      attribution:
+        '© <a href="https://www.arcgis.com/home/item.html?id=10df2279f9684e4a9f6a7f08febac2a9">Esri World Imagery</a> | Source: Esri, Vantor, Earthstar Geographics, and the GIS User Community',
     },
   },
   layers: [
     {
-      id: "background-base",
+      id: "black-background",
       type: "background",
-      paint: { "background-color": "#060b14" },
+      paint: { "background-color": "#000000" },
     },
     {
-      id: "carto-dark-layer",
-      type: "raster",
-      source: "cartoDark",
-      paint: { "raster-opacity": 0.9 },
-    },
-    {
-      id: "satellite-layer",
+      id: "satellite-basemap",
       type: "raster",
       source: "esriSatellite",
-      paint: { "raster-opacity": 0.72 },
+      paint: { "raster-opacity": 1 },
     },
   ],
 };
+
+function hotspotMarkerClass(isSelected: boolean): string {
+  return cn(
+    "flex size-7 items-center justify-center rounded-full border-2 text-[11px] font-bold shadow-lg transition-colors",
+    isSelected
+      ? "border-white bg-[#00E5A0] text-[#060B14] shadow-[0_0_20px_#00E5A0] hover:bg-[#00E5A0]/85"
+      : "border-[#00E5A0] bg-[#0B1220]/95 text-[#00E5A0] hover:bg-[#00E5A0]/15"
+  );
+}
 
 export function GisMap({ pixelInspectActive, clearTrigger }: GisMapProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -93,6 +94,7 @@ export function GisMap({ pixelInspectActive, clearTrigger }: GisMapProps) {
   const mapRef = useRef<MapLibreMap | null>(null);
   const drawRef = useRef<TerraDraw | null>(null);
   const markersRef = useRef<Marker[]>([]);
+  const hotspotElementsRef = useRef(new Map<string, HTMLButtonElement>());
   const inspectRef = useRef(pixelInspectActive);
   const didMountLocationRef = useRef(false);
 
@@ -104,7 +106,7 @@ export function GisMap({ pixelInspectActive, clearTrigger }: GisMapProps) {
   });
 
   const selectedLocation = useTerraStore((s) => s.selectedLocation);
-  const radiusKm = useTerraStore((s) => s.radiusKm);
+  const analysisSelection = useTerraStore((s) => s.analysisSelection);
   const drawMode = useTerraStore((s) => s.drawMode);
   const layers = useTerraStore((s) => s.layers);
   const results = useTerraStore((s) => s.results);
@@ -154,9 +156,15 @@ export function GisMap({ pixelInspectActive, clearTrigger }: GisMapProps) {
       style: BASEMAP_STYLE,
       center: [selectedLocation.longitude, selectedLocation.latitude],
       zoom: selectedLocation.zoom,
+      maxZoom: 23,
       attributionControl: false,
     });
 
+    map.on("error", (event) => {
+      console.error("MapLibre error", event.error);
+    });
+
+    map.addControl(new AttributionControl({ compact: false }), "bottom-left");
     map.addControl(
       new ScaleControl({ maxWidth: 110, unit: "metric" }),
       "bottom-left"
@@ -181,16 +189,32 @@ export function GisMap({ pixelInspectActive, clearTrigger }: GisMapProps) {
     });
 
     map.on("click", async (e: MapMouseEvent) => {
-      if (!inspectRef.current) return;
-      try {
-        const pixel = await terraApi.pixel(
-          useTerraStore.getState().analysisId,
-          e.lngLat.lat,
-          e.lngLat.lng
-        );
-        setInspectedPixel(pixel);
-      } catch {
-        toast.error("Pixel spectral inspection failed");
+      const state = useTerraStore.getState();
+      if (inspectRef.current) {
+        if (!state.analysisId) {
+          toast.error("Run an analysis before inspecting pixels.");
+          return;
+        }
+        try {
+          const pixel = await terraApi.pixel(
+            state.analysisId,
+            e.lngLat.lat,
+            e.lngLat.lng
+          );
+          setInspectedPixel(pixel);
+        } catch (err) {
+          toast.error(
+            "Pixel spectral inspection failed",
+            { description: err instanceof Error ? err.message : "The backend could not inspect this coordinate." }
+          );
+        }
+        return;
+      }
+      if (state.drawMode === "radius") {
+        state.setRadiusCenter(e.lngLat.lat, e.lngLat.lng);
+        toast.success("Radius AOI plotted", {
+          description: `${state.radiusKm} km radius centered at the map click.`,
+        });
       }
     });
 
@@ -326,14 +350,6 @@ export function GisMap({ pixelInspectActive, clearTrigger }: GisMapProps) {
               closingPointWidth: 5,
             },
           }),
-          new TerraDrawRectangleMode({
-            styles: {
-              fillColor: "#00E5A0",
-              fillOpacity: 0.18,
-              outlineColor: "#00E5A0",
-              outlineWidth: 2,
-            },
-          }),
           new TerraDrawSelectMode({
             flags: {
               polygon: {
@@ -343,14 +359,6 @@ export function GisMap({ pixelInspectActive, clearTrigger }: GisMapProps) {
                     draggable: true,
                     midpoints: true,
                     deletable: true,
-                  },
-                },
-              },
-              rectangle: {
-                feature: {
-                  draggable: true,
-                  coordinates: {
-                    resizable: "opposite",
                   },
                 },
               },
@@ -398,6 +406,23 @@ export function GisMap({ pixelInspectActive, clearTrigger }: GisMapProps) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  useEffect(() => {
+    const map = mapRef.current;
+    const container = map?.getContainer();
+    if (!map || !container || !mapReady) return;
+
+    const resizeMap = () => map.resize();
+    const observer = new ResizeObserver(resizeMap);
+    observer.observe(container);
+    window.addEventListener("resize", resizeMap);
+    resizeMap();
+
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("resize", resizeMap);
+    };
+  }, [mapReady]);
+
   // Smoothly zoom IN to selectedLocation changes without parabolic zoom-out
   useEffect(() => {
     const map = mapRef.current;
@@ -416,17 +441,35 @@ export function GisMap({ pixelInspectActive, clearTrigger }: GisMapProps) {
     });
   }, [selectedLocation]);
 
+  useEffect(() => {
+    const map = mapRef.current;
+    const bounds = results.imageBounds;
+    if (!map || !mapReady || !analysisId || !bounds) return;
+    map.fitBounds(
+      [
+        [bounds.west, bounds.south],
+        [bounds.east, bounds.north],
+      ],
+      { padding: 48, duration: 700, maxZoom: 17 }
+    );
+  }, [analysisId, mapReady, results.imageBounds]);
+
   // Sync Terra Draw mode
   useEffect(() => {
     const draw = drawRef.current;
     if (!draw || !mapReady) return;
-    const modeName = drawMode === "pan" ? "render" : drawMode;
+    if (drawMode === "radius" && draw.getSnapshot().length > 0) {
+      draw.clear();
+      setDrawnPolygon(null, null);
+    }
+    const modeName =
+      drawMode === "pan" || drawMode === "radius" ? "render" : drawMode;
     try {
       draw.setMode(modeName);
     } catch {
       // Ignore transient mode transition
     }
-  }, [drawMode, mapReady]);
+  }, [drawMode, mapReady, setDrawnPolygon]);
 
   // Clear drawings when requested
   useEffect(() => {
@@ -443,14 +486,86 @@ export function GisMap({ pixelInspectActive, clearTrigger }: GisMapProps) {
     const map = mapRef.current;
     if (!map || !mapReady) return;
 
-    const aoiCircle = turf.circle(
-      [selectedLocation.longitude, selectedLocation.latitude],
-      radiusKm,
-      { steps: 64, units: "kilometers" }
+    const aoiSource = map.getSource("aoi-radius") as GeoJSONSource | undefined;
+    aoiSource?.setData(
+      analysisSelection?.geometry ?? EMPTY_FC
     );
 
-    const aoiSource = map.getSource("aoi-radius") as GeoJSONSource | undefined;
-    aoiSource?.setData(aoiCircle);
+    let imageBounds: [number, number, number, number] | null = null;
+    if (results.imageBounds) {
+      imageBounds = [
+        results.imageBounds.west,
+        results.imageBounds.south,
+        results.imageBounds.east,
+        results.imageBounds.north,
+      ];
+    } else if (analysisSelection) {
+      imageBounds = turf.bbox(analysisSelection.geometry) as [
+        number,
+        number,
+        number,
+        number,
+      ];
+    }
+    const imageCoordinates = imageBounds
+      ? ([
+          [imageBounds[0], imageBounds[3]],
+          [imageBounds[2], imageBounds[3]],
+          [imageBounds[2], imageBounds[1]],
+          [imageBounds[0], imageBounds[1]],
+        ] as [[number, number], [number, number], [number, number], [number, number]])
+      : null;
+
+    if (
+      map.isStyleLoaded() &&
+      imageCoordinates &&
+      /^(https?:|blob:)/.test(results.comparisonAssets.afterImageUrl) &&
+      /^(https?:|blob:)/.test(results.comparisonAssets.changeOverlayUrl)
+    ) {
+      const afterSource = map.getSource("terralens-after");
+      if (afterSource) {
+        (afterSource as ImageSource).updateImage({
+          url: results.comparisonAssets.afterImageUrl,
+          coordinates: imageCoordinates,
+        });
+      } else {
+        map.addSource("terralens-after", {
+          type: "image",
+          url: results.comparisonAssets.afterImageUrl,
+          coordinates: imageCoordinates,
+        });
+      }
+      if (!map.getLayer("terralens-after-layer")) {
+        map.addLayer({
+          id: "terralens-after-layer",
+          type: "raster",
+          source: "terralens-after",
+          paint: { "raster-opacity": 0.0, "raster-fade-duration": 0 },
+        }, "aoi-radius-fill");
+      }
+
+      const changeSourceImage = map.getSource("terralens-change");
+      if (changeSourceImage) {
+        (changeSourceImage as ImageSource).updateImage({
+          url: results.comparisonAssets.changeOverlayUrl,
+          coordinates: imageCoordinates,
+        });
+      } else {
+        map.addSource("terralens-change", {
+          type: "image",
+          url: results.comparisonAssets.changeOverlayUrl,
+          coordinates: imageCoordinates,
+        });
+      }
+      if (!map.getLayer("terralens-change-layer")) {
+        map.addLayer({
+          id: "terralens-change-layer",
+          type: "raster",
+          source: "terralens-change",
+          paint: { "raster-opacity": 0.0, "raster-fade-duration": 0 },
+        }, "aoi-radius-fill");
+      }
+    }
 
     const changeSource = map.getSource("change-mask") as GeoJSONSource | undefined;
     changeSource?.setData(results.overlays.changePolygons);
@@ -467,16 +582,16 @@ export function GisMap({ pixelInspectActive, clearTrigger }: GisMapProps) {
     const layerMap = new Map(layers.map((l) => [l.id, l]));
 
     const trueColor = layerMap.get("trueColor");
-    if (map.getLayer("satellite-layer") && trueColor) {
+    if (map.getLayer("terralens-after-layer") && trueColor) {
       map.setLayoutProperty(
-        "satellite-layer",
+        "terralens-after-layer",
         "visibility",
         trueColor.visible ? "visible" : "none"
       );
       map.setPaintProperty(
-        "satellite-layer",
+        "terralens-after-layer",
         "raster-opacity",
-        (trueColor.opacity / 100) * 0.85
+        (trueColor.opacity / 100) * 0.72
       );
     }
 
@@ -489,6 +604,18 @@ export function GisMap({ pixelInspectActive, clearTrigger }: GisMapProps) {
         "change-mask-fill",
         "fill-opacity",
         (changeLayer.opacity / 100) * 0.55
+      );
+    }
+    if (map.getLayer("terralens-change-layer") && changeLayer) {
+      map.setLayoutProperty(
+        "terralens-change-layer",
+        "visibility",
+        changeLayer.visible ? "visible" : "none"
+      );
+      map.setPaintProperty(
+        "terralens-change-layer",
+        "raster-opacity",
+        (changeLayer.opacity / 100) * 0.72
       );
     }
 
@@ -529,7 +656,7 @@ export function GisMap({ pixelInspectActive, clearTrigger }: GisMapProps) {
         (waterLayer.opacity / 100) * 0.5
       );
     }
-  }, [layers, mapReady, radiusKm, results, selectedLocation]);
+  }, [analysisSelection, layers, mapReady, results]);
 
   // Hotspot markers
   useEffect(() => {
@@ -538,6 +665,7 @@ export function GisMap({ pixelInspectActive, clearTrigger }: GisMapProps) {
 
     markersRef.current.forEach((m) => m.remove());
     markersRef.current = [];
+    hotspotElementsRef.current.clear();
 
     const hotspotLayer = layers.find((l) => l.id === "hotspots");
     if (!hotspotLayer?.visible) return;
@@ -546,14 +674,9 @@ export function GisMap({ pixelInspectActive, clearTrigger }: GisMapProps) {
       const el = document.createElement("button");
       el.type = "button";
       el.setAttribute("aria-label", hs.zoneName);
-      const isSelected = hs.id === selectedHotspotId;
-      el.className = cn(
-        "flex size-7 items-center justify-center rounded-full border-2 text-[11px] font-bold shadow-lg transition-transform hover:scale-110",
-        isSelected
-          ? "border-white bg-[#00E5A0] text-[#060B14] shadow-[0_0_20px_#00E5A0]"
-          : "border-[#00E5A0] bg-[#0B1220]/95 text-[#00E5A0]"
-      );
+      el.className = hotspotMarkerClass(false);
       el.textContent = String(index + 1);
+      hotspotElementsRef.current.set(hs.id, el);
 
       el.addEventListener("click", (evt) => {
         evt.stopPropagation();
@@ -566,12 +689,22 @@ export function GisMap({ pixelInspectActive, clearTrigger }: GisMapProps) {
         });
       });
 
-      const popup = new Popup({ offset: 16, closeButton: false }).setHTML(
-        `<div class="space-y-1 min-w-[200px]">
-          <div class="text-xs font-semibold text-white">${hs.zoneName}</div>
-          <div class="text-[11px] text-[#00E5A0]">${hs.transitionType}</div>
-          <div class="text-[11px] text-slate-300">Area: <strong>${hs.areaSqKm} km²</strong> · Conf: <strong>${Math.round(hs.confidence * 100)}%</strong></div>
-        </div>`
+      const popupContent = document.createElement("div");
+      popupContent.className = "space-y-1 min-w-[200px]";
+      const title = document.createElement("div");
+      title.className = "text-xs font-semibold text-white";
+      title.textContent = hs.zoneName;
+      const transition = document.createElement("div");
+      transition.className = "text-[11px] text-[#00E5A0]";
+      transition.textContent = hs.transitionType;
+      const details = document.createElement("div");
+      details.className = "text-[11px] text-slate-300";
+      details.textContent = `Area: ${hs.areaSqKm} km² · Confidence: ${
+        hs.confidence === null ? "Unavailable" : `${Math.round(hs.confidence * 100)}%`
+      }`;
+      popupContent.append(title, transition, details);
+      const popup = new Popup({ offset: 16, closeButton: false }).setDOMContent(
+        popupContent
       );
 
       const marker = new Marker({ element: el })
@@ -581,7 +714,13 @@ export function GisMap({ pixelInspectActive, clearTrigger }: GisMapProps) {
 
       markersRef.current.push(marker);
     });
-  }, [layers, mapReady, results.hotspots, selectedHotspotId, setSelectedHotspotId]);
+  }, [layers, mapReady, results.hotspots, setSelectedHotspotId]);
+
+  useEffect(() => {
+    hotspotElementsRef.current.forEach((element, hotspotId) => {
+      element.className = hotspotMarkerClass(hotspotId === selectedHotspotId);
+    });
+  }, [selectedHotspotId]);
 
   const toggleFullscreen = async () => {
     if (!containerRef.current) return;
@@ -595,7 +734,10 @@ export function GisMap({ pixelInspectActive, clearTrigger }: GisMapProps) {
   };
 
   useEffect(() => {
-    const onFsChange = () => setIsFullscreen(Boolean(document.fullscreenElement));
+    const onFsChange = () => {
+      setIsFullscreen(Boolean(document.fullscreenElement));
+      requestAnimationFrame(() => mapRef.current?.resize());
+    };
     document.addEventListener("fullscreenchange", onFsChange);
     return () => document.removeEventListener("fullscreenchange", onFsChange);
   }, []);
@@ -604,14 +746,20 @@ export function GisMap({ pixelInspectActive, clearTrigger }: GisMapProps) {
     <div
       ref={containerRef}
       className={cn(
-        "relative h-full w-full overflow-hidden bg-[#060B14]",
-        pixelInspectActive && "cursor-crosshair"
+        "relative h-full w-full overflow-hidden bg-black",
+        (pixelInspectActive || drawMode === "radius") && "cursor-crosshair"
       )}
     >
-      <div ref={mapHostRef} className="h-full w-full" />
+      <div ref={mapHostRef} className="h-full w-full bg-black" />
+
+      {!pixelInspectActive && drawMode === "radius" && (
+        <div className="glass-panel pointer-events-none absolute top-3 left-1/2 z-10 -translate-x-1/2 rounded-full border-[#00C8FF]/45 px-3.5 py-1.5 text-xs text-[#00C8FF]">
+          Click the map to set the radius center
+        </div>
+      )}
 
       {/* Top-Right Custom Map Controls */}
-      <div className="absolute top-3 right-3 z-10 flex flex-col gap-2">
+      <div className="absolute top-3 right-3 z-20 flex flex-col gap-2">
         <div className="glass-panel flex flex-col overflow-hidden rounded-xl shadow-xl">
           <Button
             type="button"
@@ -637,16 +785,31 @@ export function GisMap({ pixelInspectActive, clearTrigger }: GisMapProps) {
             type="button"
             variant="ghost"
             size="icon-sm"
-            onClick={() =>
-              mapRef.current?.easeTo({
+            onClick={() => {
+              const map = mapRef.current;
+              if (!map) return;
+              if (analysisSelection) {
+                const [west, south, east, north] = turf.bbox(
+                  analysisSelection.geometry
+                );
+                map.fitBounds(
+                  [
+                    [west, south],
+                    [east, north],
+                  ],
+                  { padding: 48, duration: 700, maxZoom: 17 }
+                );
+                return;
+              }
+              map.easeTo({
                 center: [selectedLocation.longitude, selectedLocation.latitude],
                 zoom: Math.max(selectedLocation.zoom, 12.5),
                 bearing: 0,
                 pitch: 0,
                 duration: 700,
                 essential: true,
-              })
-            }
+              });
+            }}
             title="Re-center AOI"
             className="rounded-none border-b border-[#203047] text-slate-200 hover:bg-[#00C8FF]/15 hover:text-[#00C8FF]"
           >

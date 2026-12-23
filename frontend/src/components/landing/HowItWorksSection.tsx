@@ -56,7 +56,7 @@ export function HowItWorksSection() {
             Operational Workflow
           </p>
           <h2 className="mt-2 text-3xl font-bold tracking-tight text-white sm:text-4xl">
-            How TerraLens AI Works
+            How TVA Lens AI Works
           </h2>
           <p className="mt-3 text-sm text-slate-400">
             Five streamlined stages from raw orbital imagery to verifiable

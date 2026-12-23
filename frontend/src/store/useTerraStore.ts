@@ -5,9 +5,14 @@ import {
   INITIAL_LAYERS,
   SUGGESTED_AI_PROMPTS,
 } from "@/lib/constants";
-import { DEFAULT_ANALYSIS_RESULT } from "@/lib/mockData";
+import {
+  createPolygonSelection,
+  createRadiusSelection,
+  sameAnalysisSelection,
+} from "@/lib/analysisSelection";
 import type {
   AnalysisResult,
+  AnalysisSelection,
   AnalysisStatus,
   ChatMessage,
   DrawToolMode,
@@ -25,6 +30,8 @@ interface TerraState {
   endYear: number;
   activeTimelineYear: number;
   radiusKm: number;
+  latestAvailable: boolean;
+  analysisSelection: AnalysisSelection | null;
 
   // Drawing & AOI
   drawMode: DrawToolMode;
@@ -58,11 +65,18 @@ interface TerraState {
   setYears: (startYear: number, endYear: number) => void;
   setActiveTimelineYear: (year: number) => void;
   setRadiusKm: (radiusKm: number) => void;
+  setRadiusCenter: (latitude: number, longitude: number) => void;
+  setLatestAvailable: (latestAvailable: boolean) => void;
   setDrawMode: (mode: DrawToolMode) => void;
-  setDrawnPolygon: (polygon: Feature<Polygon> | null, areaSqKm: number | null) => void;
+  setAnalysisSelection: (selection: AnalysisSelection | null) => void;
+  setDrawnPolygon: (
+    polygon: Feature<Polygon> | null,
+    areaSqKm?: number | null
+  ) => void;
   toggleLayer: (layerId: LayerKey) => void;
   setLayerOpacity: (layerId: LayerKey, opacity: number) => void;
   setAnalysisProgress: (progress: number, stage: string, status?: AnalysisStatus) => void;
+  beginAnalysis: () => void;
   setAnalysisId: (analysisId: string) => void;
   setAnalysisResults: (results: AnalysisResult) => void;
   setAnalysisError: (message: string | null) => void;
@@ -76,21 +90,115 @@ interface TerraState {
   resetChat: () => void;
 }
 
+export const ACTIVE_ANALYSIS_STORAGE_KEY = "terralens.analysisId";
+
+function persistAnalysisId(analysisId: string | null) {
+  if (typeof window === "undefined") return;
+  try {
+    if (analysisId) {
+      window.localStorage.setItem(ACTIVE_ANALYSIS_STORAGE_KEY, analysisId);
+    } else {
+      window.localStorage.removeItem(ACTIVE_ANALYSIS_STORAGE_KEY);
+    }
+  } catch (error) {
+    console.error("Unable to persist the active analysis ID.", error);
+  }
+}
+
+function releaseComparisonAssets(result: AnalysisResult) {
+  if (typeof URL === "undefined") return;
+  for (const url of Object.values(result.comparisonAssets)) {
+    if (url?.startsWith("blob:")) URL.revokeObjectURL(url);
+  }
+}
+
+function selectionStateUpdate(
+  state: TerraState,
+  selection: AnalysisSelection | null
+): Partial<TerraState> {
+  if (sameAnalysisSelection(state.analysisSelection, selection)) return {};
+  releaseComparisonAssets(state.results);
+  persistAnalysisId(null);
+  return {
+    analysisSelection: selection,
+    drawnPolygon: selection?.mode === "polygon" ? selection.geometry : null,
+    drawnAreaSqKm:
+      selection?.mode === "polygon"
+        ? Number(selection.areaSqKm.toFixed(2))
+        : null,
+    analysisId: "",
+    analysisStatus: "idle",
+    progress: 0,
+    progressStage: "Ready",
+    errorMessage: null,
+    results: EMPTY_ANALYSIS_RESULT,
+    selectedHotspotId: null,
+    inspectedPixel: null,
+  };
+}
+
 const INITIAL_CHAT_MESSAGE: ChatMessage = {
   id: "welcome-msg",
   role: "assistant",
   content:
-    "Welcome to **TerraLens AI Assistant**. I have full context on your active **Visakhapatnam (2018–2025)** satellite analysis. Ask me about NDVI anomalies, urban hotspots, model IoU metrics, or environmental mitigation strategies.",
+    "Welcome to **TVA Lens AI Assistant**. Run an analysis to load measured satellite statistics, hotspots, and environmental observations.",
   timestamp: new Date().toISOString(),
   suggestedFollowUps: SUGGESTED_AI_PROMPTS,
 };
 
-export const useTerraStore = create<TerraState>((set) => ({
+const EMPTY_ANALYSIS_RESULT: AnalysisResult = {
+  analysisId: "",
+  location: DEFAULT_LOCATION,
+  startYear: 2019,
+  endYear: 2026,
+  radiusKm: 1,
+  analysisSelection: null,
+  polygonAreaSqKm: null,
+  satelliteSource: "No live analysis has been run",
+  cloudCoverPct: null,
+  resolutionMeters: 10,
+  generatedAt: "",
+  metrics: {
+    totalAreaSqKm: 0,
+    changedAreaSqKm: 0,
+    changedAreaPct: 0,
+    vegetationLossSqKm: 0,
+    vegetationLossPct: 0,
+    urbanExpansionSqKm: 0,
+    urbanExpansionPct: 0,
+    waterLossSqKm: 0,
+    waterLossPct: 0,
+    agricultureLossSqKm: 0,
+    agricultureLossPct: 0,
+  },
+  classDistribution: [],
+  annualTrend: [],
+  transitionMatrix: [],
+  hotspots: [],
+  overlays: {
+    changePolygons: { type: "FeatureCollection", features: [] },
+    urbanPolygons: { type: "FeatureCollection", features: [] },
+    waterPolygons: { type: "FeatureCollection", features: [] },
+    ndviGrid: { type: "FeatureCollection", features: [] },
+  },
+  aiNarrative: "No analysis results are available. Run a satellite transformation analysis.",
+  comparisonAssets: {
+    beforeImageUrl: "",
+    afterImageUrl: "",
+    ndviBeforeUrl: "",
+    ndviAfterUrl: "",
+    changeOverlayUrl: "",
+  },
+};
+
+export const useTerraStore = create<TerraState>((set, get) => ({
   selectedLocation: DEFAULT_LOCATION,
-  startYear: 2018,
-  endYear: 2025,
-  activeTimelineYear: 2025,
-  radiusKm: 15,
+  startYear: 2019,
+  endYear: 2026,
+  activeTimelineYear: 2026,
+  radiusKm: 1,
+  latestAvailable: false,
+  analysisSelection: null,
 
   drawMode: "pan",
   drawnPolygon: null,
@@ -98,13 +206,13 @@ export const useTerraStore = create<TerraState>((set) => ({
 
   layers: INITIAL_LAYERS,
 
-  analysisId: DEFAULT_ANALYSIS_RESULT.analysisId,
-  analysisStatus: "completed",
-  progress: 100,
-  progressStage: "Analysis synchronized",
+  analysisId: "",
+  analysisStatus: "idle",
+  progress: 0,
+  progressStage: "Ready",
   errorMessage: null,
-  results: DEFAULT_ANALYSIS_RESULT,
-  selectedHotspotId: DEFAULT_ANALYSIS_RESULT.hotspots[0]?.id ?? null,
+  results: EMPTY_ANALYSIS_RESULT,
+  selectedHotspotId: null,
   inspectedPixel: null,
 
   mapState: {
@@ -142,12 +250,52 @@ export const useTerraStore = create<TerraState>((set) => ({
 
   setActiveTimelineYear: (year) => set({ activeTimelineYear: year }),
 
-  setRadiusKm: (radiusKm) => set({ radiusKm }),
+  setRadiusKm: (radiusKm) =>
+    set((state) => {
+      const selection =
+        state.analysisSelection?.mode === "radius"
+          ? createRadiusSelection(
+              state.analysisSelection.latitude,
+              state.analysisSelection.longitude,
+              radiusKm
+            )
+          : null;
+      return {
+        radiusKm,
+        ...selectionStateUpdate(state, selection),
+      };
+    }),
+  setRadiusCenter: (latitude, longitude) =>
+    set((state) => {
+      const selection = createRadiusSelection(latitude, longitude, state.radiusKm);
+      return {
+        ...selectionStateUpdate(state, selection),
+      };
+    }),
+  setLatestAvailable: (latestAvailable) => set({ latestAvailable }),
 
-  setDrawMode: (drawMode) => set({ drawMode }),
+  setDrawMode: (drawMode) =>
+    set((state) => {
+      const selectionMode = state.analysisSelection?.mode;
+      const shouldClearSelection =
+        (drawMode === "radius" && selectionMode === "polygon") ||
+        (drawMode === "polygon" && selectionMode === "radius");
+      return {
+        drawMode,
+        ...(shouldClearSelection ? selectionStateUpdate(state, null) : {}),
+      };
+    }),
 
-  setDrawnPolygon: (drawnPolygon, drawnAreaSqKm) =>
-    set({ drawnPolygon, drawnAreaSqKm }),
+  setAnalysisSelection: (selection) =>
+    set((state) => selectionStateUpdate(state, selection)),
+
+  setDrawnPolygon: (drawnPolygon) =>
+    set((state) =>
+      selectionStateUpdate(
+        state,
+        drawnPolygon ? createPolygonSelection(drawnPolygon) : null
+      )
+    ),
 
   toggleLayer: (layerId) =>
     set((state) => ({
@@ -170,18 +318,56 @@ export const useTerraStore = create<TerraState>((set) => ({
       analysisStatus: status ?? state.analysisStatus,
     })),
 
-  setAnalysisId: (analysisId) => set({ analysisId }),
-
-  setAnalysisResults: (results) =>
+  beginAnalysis: () => {
+    releaseComparisonAssets(get().results);
+    persistAnalysisId(null);
     set({
+      analysisId: "",
+      analysisStatus: "processing",
+      progress: 0,
+      progressStage: "Queued",
+      errorMessage: null,
+      results: EMPTY_ANALYSIS_RESULT,
+      selectedHotspotId: null,
+      inspectedPixel: null,
+    });
+  },
+
+  setAnalysisId: (analysisId) => {
+    persistAnalysisId(analysisId || null);
+    set({ analysisId });
+  },
+
+  setAnalysisResults: (results) => {
+    if (get().results !== results) releaseComparisonAssets(get().results);
+    persistAnalysisId(results.analysisId);
+    set((state) => ({
       results,
       analysisId: results.analysisId,
+      analysisSelection: results.analysisSelection,
+      drawnPolygon:
+        results.analysisSelection?.mode === "polygon"
+          ? results.analysisSelection.geometry
+          : null,
+      drawnAreaSqKm:
+        results.analysisSelection?.mode === "polygon"
+          ? Number(results.analysisSelection.areaSqKm.toFixed(2))
+          : null,
+      startYear: results.startYear,
+      endYear: results.endYear,
+      radiusKm: results.radiusKm ?? state.radiusKm,
+      mapState: {
+        ...state.mapState,
+        latitude: results.location.latitude,
+        longitude: results.location.longitude,
+      },
       analysisStatus: "completed",
       progress: 100,
       progressStage: "Analysis synchronized",
       errorMessage: null,
       selectedHotspotId: results.hotspots[0]?.id ?? null,
-    }),
+    }));
+  },
 
   setAnalysisError: (errorMessage) =>
     set({

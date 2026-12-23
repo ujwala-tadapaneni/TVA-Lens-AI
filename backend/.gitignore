@@ -1,0 +1,44 @@
+# Python virtual environments
+venv/
+.venv/
+env/
+
+# Python cache
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Environment variables & secrets
+.env
+.env.local
+.env.production
+.env.development
+.env.*
+!.env.example
+!supabase.env.example
+
+# Generated backend data, imagery, reports, and temporary files
+/data/
+/.terralens-private/
+/reports/
+/outputs/
+/cache/
+*.npz
+*.tmp
+*.log
+
+# Credentials & keys
+*.pem
+*.key
+credentials.json
+*service-account*.json
+*service_account*.json
+google-credentials.json
+earth-engine-credentials.json
+credentials*.json
+
+# IDE / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

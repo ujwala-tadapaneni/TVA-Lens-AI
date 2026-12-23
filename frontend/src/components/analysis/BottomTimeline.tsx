@@ -88,7 +88,10 @@ export function BottomTimeline() {
             URBAN <strong className="text-red-400">{currentPoint.urban} km²</strong>
           </span>
           <span className="text-slate-400">
-            MEAN NDVI <strong className="text-[#00C8FF]">{currentPoint.ndviMean}</strong>
+            MEAN NDVI{" "}
+            <strong className="text-[#00C8FF]">
+              {currentPoint.ndviMean ?? "Unavailable"}
+            </strong>
           </span>
         </div>
       )}

@@ -212,7 +212,7 @@ def build_blind_review_pdf(analysis_id: str) -> Path:
     doc = SimpleDocTemplate(str(pdf_path), pagesize=A4)
     styles = getSampleStyleSheet()
     story = [
-        Paragraph("TerraLens AI — Blind Reference Review Sheet", styles["Title"]),
+        Paragraph("TVA Lens AI — Blind Reference Review Sheet", styles["Title"]),
         Spacer(1, 8),
         Paragraph(
             f"<b>Analysis ID:</b> {analysis_id} | Model predictions are intentionally hidden during review.",
@@ -252,4 +252,3 @@ def build_blind_review_pdf(analysis_id: str) -> Path:
     story.append(tbl)
     doc.build(story)
     return pdf_path
-

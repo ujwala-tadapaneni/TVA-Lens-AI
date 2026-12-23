@@ -60,9 +60,9 @@ export const PRESET_LOCATIONS: GeoLocation[] = [
   },
 ];
 
-export const AVAILABLE_YEARS = [2016, 2017, 2018, 2019, 2020, 2021, 2022, 2023, 2024, 2025];
+export const AVAILABLE_YEARS = [2019, 2020, 2021, 2022, 2023, 2024, 2025, 2026];
 
-export const RADIUS_OPTIONS_KM = [5, 10, 15, 25, 40];
+export const RADIUS_OPTIONS_KM = [0.5, 1, 1.5, 2, 2.5];
 
 export const LAND_COVER_META: Record<
   LandCoverClass,
@@ -98,12 +98,12 @@ export const LAND_COVER_META: Record<
 export const INITIAL_LAYERS: LayerConfig[] = [
   {
     id: "trueColor",
-    label: "Sentinel-2 RGB Basemap",
-    description: "10m multispectral true-color satellite tiles",
+    label: "Sentinel-2 Analysis Imagery",
+    description: "Dated satellite imagery for the selected area when analysis results are available",
     visible: true,
     opacity: 100,
     color: "#E2E8F0",
-    badge: "L2A",
+    badge: "S2",
   },
   {
     id: "changeMask",

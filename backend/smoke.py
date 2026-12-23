@@ -16,7 +16,8 @@ def main() -> int:
         assert r.status_code == 200, f"Health failed: {r.status_code} {r.text}"
         health = r.json()
         print("Health:", health)
-        assert health["mode"] == "simulated"
+        assert health["mode"] in {"simulated", "earthengine"}
+        active_mode = health["mode"]
 
         r = client.get("/api/regions")
         assert r.status_code == 200
@@ -45,13 +46,13 @@ def main() -> int:
         print("Created analysis_id:", analysis_id)
 
         # 3. Poll status
-        for _ in range(60):
+        for _ in range(180):
             st = client.get(f"/api/status/{analysis_id}").json()
             if st["status"] == "completed":
                 break
             if st["status"] == "failed":
                 raise RuntimeError(f"Analysis failed: {st}")
-            time.sleep(0.25)
+            time.sleep(1.0)
         else:
             raise TimeoutError("Analysis did not complete in time")
         print("Status:", st)
@@ -60,7 +61,7 @@ def main() -> int:
         res = client.get(f"/api/results/{analysis_id}")
         assert res.status_code == 200
         results_json = res.json()
-        assert results_json["mode"] == "simulated"
+        assert results_json["mode"] == active_mode
         print("Metrics:", results_json["metrics"])
 
         # 5. Layers & PNG accessibility
@@ -115,4 +116,3 @@ def main() -> int:
 
 if __name__ == "__main__":
     sys.exit(main())
-

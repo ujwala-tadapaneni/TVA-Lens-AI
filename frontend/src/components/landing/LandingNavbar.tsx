@@ -29,7 +29,7 @@ export function LandingNavbar() {
           <BrandLogo className="transition-transform group-hover:scale-105" />
           <div className="flex flex-col leading-none">
             <span className="text-base font-bold tracking-tight text-white">
-              TerraLens <span className="text-[#00E5A0]">AI</span>
+              TVA Lens <span className="text-[#00E5A0]">AI</span>
             </span>
             <span className="text-[10px] font-medium tracking-widest text-slate-400 uppercase">
               TVA Lens Platform
@@ -88,7 +88,7 @@ export function LandingNavbar() {
             className="border-l border-[#203047] bg-[#0B1220] text-slate-100"
           >
             <SheetHeader className="border-b border-[#203047]">
-              <SheetTitle className="text-white">TerraLens AI</SheetTitle>
+              <SheetTitle className="text-white">TVA Lens AI</SheetTitle>
             </SheetHeader>
             <div className="flex flex-col gap-2 p-4">
               {LANDING_LINKS.map((item) => (

@@ -9,8 +9,8 @@ import { Button } from "@/components/ui/button";
 
 const TELEMETRY_PILLS = [
   { label: "Spatial Resolution", value: "10m Sentinel-2" },
-  { label: "Detection Model", value: "Siamese Swin-U-Net" },
-  { label: "Benchmark F1 / IoU", value: "92.1% / 86.3%" },
+  { label: "Land-Cover Model", value: "Google Dynamic World" },
+  { label: "Reference Validation", value: "Pending labels" },
 ];
 
 export function HeroSection() {

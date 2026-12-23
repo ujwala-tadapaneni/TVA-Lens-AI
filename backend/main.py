@@ -9,10 +9,11 @@ import re
 import threading
 import time
 import uuid
+import httpx
 from pathlib import Path
 from typing import Any
 
-from fastapi import BackgroundTasks, FastAPI, File, Header, HTTPException, Query, UploadFile
+from fastapi import APIRouter, Depends, Header, Request, BackgroundTasks, FastAPI, File, HTTPException, Path as ApiPath, Query, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, Response
 
@@ -24,6 +25,7 @@ from analysis import (
     list_analysis_history,
     lookup_cached_analysis_id,
     inspect_pixel,
+    read_status,
     run_analysis,
     write_status,
 )
@@ -41,6 +43,7 @@ from config import (
     SUGGESTED_REGIONS,
     SUPPORTED_YEARS,
 )
+from supabase_history import History
 from models import AnalyzeRequest, BoundaryRequest, ChatRequest, LoginRequest, RegisterRequest, TimelineRequest
 from report import build_analysis_pdf
 from services import ai_service, auth_service, earth_engine_service as ee_service
@@ -51,6 +54,7 @@ logging.basicConfig(
     format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
 )
 logger = logging.getLogger("terralens.api")
+logging.getLogger("httpx").setLevel(logging.WARNING)
 
 SAFE_ID_PATTERN = re.compile(r"^[a-zA-Z0-9_-]{4,64}$")
 
@@ -88,7 +92,7 @@ def _load_status(analysis_dir: Path) -> dict[str, Any]:
     status_file = analysis_dir / "status.json"
     if not status_file.exists():
         raise HTTPException(status_code=404, detail="Analysis status not found")
-    return json.loads(status_file.read_text(encoding="utf-8"))
+    return read_status(analysis_dir)
 
 
 def _require_completed(analysis_id: str) -> Path:
@@ -107,14 +111,48 @@ def _require_completed(analysis_id: str) -> Path:
     return analysis_dir
 
 
-def _background_runner(analysis_id: str, req: AnalyzeRequest, mode: str) -> None:
+CLOUD = History.configured()
+
+
+def save_snapshot(owner: str, analysis_id: str) -> None:
+    folder = DATA_DIR / analysis_id
+    (folder / "metrics.csv").write_text(export_metrics_csv(analysis_id), encoding="utf-8")
+    build_blind_review_pdf(analysis_id)
+    pdf = build_analysis_pdf(analysis_id, force_rebuild=True).read_bytes()
+    CLOUD.finish(owner, folder, pdf, get_validation(analysis_id))
+
+
+def _background_runner(analysis_id: str, req: AnalyzeRequest, mode: str, owner: str | None) -> None:
     try:
-        logger.info("Starting %s analysis %s for %s", mode, analysis_id, req.location)
+        logger.info("Starting %s analysis %s", mode, analysis_id)
         run_analysis(analysis_id, req, mode=mode)
+        if CLOUD:
+            if _load_status(DATA_DIR / analysis_id)["status"] != "completed":
+                raise RuntimeError("Analysis failed")
+            save_snapshot(owner, analysis_id)
         logger.info("Finished %s analysis %s", mode, analysis_id)
+    except Exception:
+        if not CLOUD:
+            raise
+        logger.error("Could not finish or store analysis %s", analysis_id)
+        write_status(DATA_DIR / analysis_id, {
+            "analysis_id": analysis_id, "status": "failed", "mode": mode,
+            "progress": 100, "stage": "Failed", "error": "Processing or cloud storage failed.",
+        })
+        try:
+            CLOUD.failed(owner, analysis_id)
+        except HTTPException:
+            logger.error("Could not update remote status for %s", analysis_id)
     finally:
         with _jobs_lock:
             _active_jobs.discard(analysis_id)
+
+
+@app.api_route("/", methods=["GET", "HEAD"], include_in_schema=False)
+@app.get("/healthz", include_in_schema=False)
+def liveness() -> dict[str, str]:
+    """Fast process check independent of external APIs. Use /api/health for diagnostics."""
+    return {"service": config.APP_NAME, "status": "running", "health": "/api/health"}
 
 
 @app.post("/api/auth/register", status_code=201)
@@ -158,9 +196,21 @@ def get_health() -> dict[str, Any]:
     with _jobs_lock:
         active_count = len(_active_jobs)
     ee_status = ee_service.get_earth_engine_status()
+    storage_status = CLOUD.check_connection() if CLOUD else {
+        "database_connected": False,
+        "storage_connected": False,
+    }
+    healthy = not CLOUD or (
+        CLOUD.is_configured
+        and storage_status["database_connected"]
+        and storage_status["storage_connected"]
+    )
     return {
-        "status": "ok",
+        "status": "ok" if healthy else "degraded",
         "service": config.APP_NAME,
+        "storage_mode": "supabase" if CLOUD else "local",
+        "supabase_configured": bool(CLOUD and CLOUD.is_configured),
+        **storage_status,
         "mode": config.DATA_MODE,
         "pipeline_version": config.PIPELINE_VERSION,
         "supported_years": {"min": MIN_YEAR, "max": MAX_YEAR},
@@ -180,6 +230,32 @@ def get_health() -> dict[str, Any]:
             "status": ee_status["status"],
         },
     }
+
+
+@app.get("/api/satellite/tiles/{z}/{x}/{y}.png", summary="Get a recent Sentinel-2 satellite map tile")
+async def get_satellite_tile(
+    z: int = ApiPath(ge=0, le=19),
+    x: int = ApiPath(ge=0),
+    y: int = ApiPath(ge=0),
+) -> Response:
+    tile_limit = 1 << z
+    if x >= tile_limit or y >= tile_limit:
+        raise HTTPException(status_code=404, detail="Satellite tile not found")
+
+    try:
+        tile = await asyncio.to_thread(ee_service.get_sentinel2_map_tile, z, x, y)
+    except ee_service.SatelliteTileError as exc:
+        logger.warning("Satellite tile unavailable: %s", exc)
+        raise HTTPException(
+            status_code=503,
+            detail="Satellite imagery is temporarily unavailable.",
+        ) from exc
+
+    return Response(
+        content=tile,
+        media_type="image/png",
+        headers={"Cache-Control": "public, max-age=900"},
+    )
 
 
 @app.get("/api/earth-engine/status")
@@ -221,6 +297,30 @@ def get_regions() -> dict[str, Any]:
     return {"regions": SUGGESTED_REGIONS}
 
 
+@app.get("/api/geocode")
+async def geocode_location(q: str = Query(..., min_length=2, max_length=120)) -> dict[str, Any]:
+    try:
+        async with httpx.AsyncClient(timeout=10.0, trust_env=True, follow_redirects=True) as client:
+            response = await client.get(
+                "https://nominatim.openstreetmap.org/search",
+                params={"q": q, "format": "jsonv2", "limit": 8, "addressdetails": 1},
+                headers={"User-Agent": "TerraLens-AI/1.0 (IGNITE 2026)"},
+            )
+            response.raise_for_status()
+            items = response.json()
+        results = []
+        for item in items:
+            results.append({
+                "name": item.get("display_name", "").split(",")[0],
+                "display_name": item.get("display_name", ""),
+                "latitude": float(item["lat"]),
+                "longitude": float(item["lon"]),
+            })
+        return {"results": results}
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"Geocoding unavailable: {exc.__class__.__name__}") from exc
+
+
 @app.get("/api/dates")
 def get_dates() -> dict[str, Any]:
     return {
@@ -230,17 +330,110 @@ def get_dates() -> dict[str, Any]:
     }
 
 
-@app.get("/api/history")
-def get_history() -> dict[str, Any]:
+def owned(request: Request, key: str) -> None:
+    owner = request.state.owner
+    row = CLOUD.find(owner, key)
+    request.state.row = row
+    if request.scope["route"].name in {"get_status", "get_report", "get_archive", "get_history_item"}:
+        return
+    if row["status"] != "completed":
+        raise HTTPException(409, "Analysis unavailable")
+    CLOUD.restore(owner, row, DATA_DIR / key)
+
+
+def authorize(request: Request) -> None:
+    request.state.owner = None
+    auth = request.headers.get("authorization", "")
+    if not CLOUD:
+        if auth:
+            raise HTTPException(503, "Cloud storage is disabled on this backend")
+        return
+    scheme, _, token = auth.partition(" ")
+    if scheme.lower() != "bearer":
+        raise HTTPException(401, "Sign in to TerraLens")
+    request.state.owner = CLOUD.user(token)
+    if "analysis_id" in request.path_params:
+        owned(request, request.path_params["analysis_id"])
+
+
+private = APIRouter(dependencies=[Depends(authorize)])
+
+
+@app.middleware("http")
+async def private_cache(request: Request, call_next):
+    response = await call_next(request)
+    if CLOUD and not request.url.path.startswith("/api/satellite/tiles/"):
+        response.headers["Cache-Control"] = "private, no-store"
+    return response
+
+
+def download(request: Request, name: str, mime: str, extension: str) -> Response:
+    row = request.state.row
+    content = CLOUD.download(request.state.owner, row, name)
+    filename = f"terralens-{row['analysis_id']}.{extension}"
+    return Response(content, media_type=mime,
+                    headers={"Content-Disposition": f'attachment; filename="{filename}"'})
+
+
+@private.get("/api/history/{analysis_id}/archive")
+def get_archive(request: Request, analysis_id: str) -> Response:
+    if not CLOUD:
+        raise HTTPException(404, "Cloud history is disabled")
+    return download(request, "archive", "application/zip", "zip")
+
+
+@private.get("/api/history/{analysis_id}")
+def get_history_item(request: Request, analysis_id: str) -> dict[str, Any]:
+    row = request.state.row
+    return {
+        "analysis_id": row["analysis_id"],
+        "created_at": row.get("created_at"),
+        "finished_at": row.get("finished_at"),
+        "location": row["location"],
+        "mode": row["mode"],
+        "status": row["status"],
+        "request_data": row["request_data"],
+        "results": row.get("results"),
+        "validation": row.get("validation"),
+        "hotspots": row.get("hotspots"),
+        "error_message": row.get("error_message"),
+        "report_available": bool(row.get("report_path")),
+    }
+
+
+@private.get("/api/history")
+def get_history(request: Request, limit: int = Query(25, ge=1, le=100),
+                offset: int = Query(0, ge=0),
+                search: str | None = Query(None, max_length=100),
+                status: str | None = Query(None, pattern="^(processing|completed|failed)$"),
+                year: int | None = Query(None, ge=MIN_YEAR, le=MAX_YEAR),
+                mode: str | None = Query(None, pattern="^(simulated|earthengine)$"),
+                selection_type: str | None = Query(None, pattern="^(radius|polygon)$")) -> dict[str, Any]:
+    if CLOUD:
+        safe_search = re.sub(r"[^\w\s'-]", " ", search or "", flags=re.UNICODE).strip()[:100]
+        rows = CLOUD.history(
+            request.state.owner, limit + 1, offset, safe_search or None,
+            status, year, mode, selection_type,
+        )
+        for row in rows:
+            for field in ("start_year", "end_year"):
+                row[field] = row["request_data"].get(field)
+            metrics = (row.get("results") or {}).get("metrics") or {}
+            row["total_area_km2"] = metrics.get("total_area_km2")
+            row["changed_area_km2"] = metrics.get("changed_area_km2")
+            row["report_available"] = bool(row.pop("report_path", None))
+            row.pop("results", None)
+        return {"count": len(rows[:limit]), "analyses": rows[:limit],
+                "next_offset": offset + limit if len(rows) > limit else None}
     items = list_analysis_history()
     return {"count": len(items), "analyses": items}
 
 
-@app.post("/api/analyze", status_code=202)
-def create_analysis(req: AnalyzeRequest, background_tasks: BackgroundTasks) -> dict[str, Any]:
+@private.post("/api/analyze", status_code=202)
+def create_analysis(request: Request, req: AnalyzeRequest, background_tasks: BackgroundTasks) -> dict[str, Any]:
     active_mode = config.DATA_MODE
 
-    if not req.force_refresh and config.CACHE_ENABLED:
+    if not CLOUD and not req.force_refresh and config.CACHE_ENABLED:
         cache_key = compute_cache_key(req, active_mode)
         cached_id = lookup_cached_analysis_id(cache_key, active_mode)
         if cached_id:
@@ -253,7 +446,7 @@ def create_analysis(req: AnalyzeRequest, background_tasks: BackgroundTasks) -> d
                 "cached": True,
             }
 
-    analysis_id = uuid.uuid4().hex[:12]
+    analysis_id = uuid.uuid4().hex if CLOUD else uuid.uuid4().hex[:12]
 
     with _jobs_lock:
         if len(_active_jobs) >= MAX_CONCURRENT_ANALYSES:
@@ -263,38 +456,86 @@ def create_analysis(req: AnalyzeRequest, background_tasks: BackgroundTasks) -> d
             )
         _active_jobs.add(analysis_id)
 
-    analysis_dir = DATA_DIR / analysis_id
-    analysis_dir.mkdir(parents=True, exist_ok=True)
-    (analysis_dir / "request.json").write_text(req.model_dump_json(indent=2), encoding="utf-8")
+    owner = request.state.owner
+    try:
+        analysis_dir = DATA_DIR / analysis_id
+        analysis_dir.mkdir(parents=True, exist_ok=True)
+        (analysis_dir / "request.json").write_text(req.model_dump_json(indent=2), encoding="utf-8")
 
-    initial_status = {
-        "analysis_id": analysis_id,
-        "status": "processing",
-        "stage": "Queued",
-        "progress": 0,
-        "mode": active_mode,
-    }
-    write_status(analysis_dir, initial_status)
-    background_tasks.add_task(_background_runner, analysis_id, req, active_mode)
+        initial_status = {
+            "analysis_id": analysis_id,
+            "status": "processing",
+            "stage": "Queued",
+            "progress": 0,
+            "mode": active_mode,
+        }
+        write_status(analysis_dir, initial_status)
+        if CLOUD:
+            CLOUD.create(owner, analysis_id, req.model_dump(mode="json"), active_mode)
+    except Exception:
+        with _jobs_lock:
+            _active_jobs.discard(analysis_id)
+        raise
+    background_tasks.add_task(_background_runner, analysis_id, req, active_mode, owner)
     return initial_status
 
 
-@app.get("/api/status/{analysis_id}")
-def get_status(analysis_id: str) -> dict[str, Any]:
+@private.get("/api/status/{analysis_id}")
+def get_status(request: Request, analysis_id: str) -> dict[str, Any]:
+    if CLOUD:
+        row = request.state.row
+        state = row["status"]
+        if state == "processing":
+            with _jobs_lock:
+                active = analysis_id in _active_jobs
+            local_dir = DATA_DIR / analysis_id
+            status_path = local_dir / "status.json"
+            local = _load_status(local_dir) if status_path.exists() else None
+            if not active:
+                if local and local.get("status") == "completed":
+                    try:
+                        save_snapshot(request.state.owner, analysis_id)
+                    except Exception:
+                        logger.error("Could not recover completed analysis %s", analysis_id)
+                        CLOUD.failed(request.state.owner, analysis_id)
+                else:
+                    CLOUD.failed(request.state.owner, analysis_id)
+                    if local_dir.exists():
+                        write_status(local_dir, {
+                            "analysis_id": analysis_id,
+                            "status": "failed",
+                            "mode": row["mode"],
+                            "progress": 100,
+                            "stage": "Failed",
+                            "error": "The interrupted analysis can be retried.",
+                        })
+                row = CLOUD.find(request.state.owner, analysis_id)
+                state = row["status"]
+        if state == "processing" and (DATA_DIR / analysis_id / "status.json").exists():
+            local = _load_status(DATA_DIR / analysis_id)
+            if local["status"] in ("processing", "failed"):
+                return local
+        return {"analysis_id": analysis_id, "mode": row["mode"], "status": state,
+                "progress": 98 if state == "processing" else 100,
+                "stage": "Saving analysis" if state == "processing" else state.title(),
+                "error": row.get("error_message")}
     analysis_dir = _validate_analysis_id(analysis_id)
     return _load_status(analysis_dir)
 
 
-@app.get("/api/results/{analysis_id}")
+@private.get("/api/results/{analysis_id}")
 def get_results(analysis_id: str) -> dict[str, Any]:
     analysis_dir = _require_completed(analysis_id)
     results_file = analysis_dir / "results.json"
     if not results_file.exists():
         raise HTTPException(status_code=404, detail="Analysis results not found")
-    return json.loads(results_file.read_text(encoding="utf-8"))
+    result = json.loads(results_file.read_text(encoding="utf-8"))
+    if CLOUD:
+        result["geometry"] = json.loads((analysis_dir / "request.json").read_text(encoding="utf-8")).get("geometry")
+    return result
 
 
-@app.get("/api/metadata/{analysis_id}")
+@private.get("/api/metadata/{analysis_id}")
 def get_metadata(analysis_id: str) -> dict[str, Any]:
     analysis_dir = _require_completed(analysis_id)
     meta_file = analysis_dir / "metadata.json"
@@ -303,7 +544,7 @@ def get_metadata(analysis_id: str) -> dict[str, Any]:
     return json.loads(meta_file.read_text(encoding="utf-8"))
 
 
-@app.get("/api/limitations/{analysis_id}")
+@private.get("/api/limitations/{analysis_id}")
 def get_limitations(analysis_id: str) -> dict[str, Any]:
     analysis_dir = _require_completed(analysis_id)
     results = json.loads((analysis_dir / "results.json").read_text(encoding="utf-8"))
@@ -314,7 +555,7 @@ def get_limitations(analysis_id: str) -> dict[str, Any]:
     }
 
 
-@app.get("/api/layers/{analysis_id}")
+@private.get("/api/layers/{analysis_id}")
 def get_layers(analysis_id: str) -> dict[str, Any]:
     analysis_dir = _require_completed(analysis_id)
     layers_file = analysis_dir / "layers.json"
@@ -323,7 +564,7 @@ def get_layers(analysis_id: str) -> dict[str, Any]:
     return json.loads(layers_file.read_text(encoding="utf-8"))
 
 
-@app.get("/api/pixel/{analysis_id}")
+@private.get("/api/pixel/{analysis_id}")
 def get_pixel(
     analysis_id: str,
     lat: float = Query(..., ge=-90.0, le=90.0),
@@ -336,7 +577,7 @@ def get_pixel(
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
-@app.get("/api/hotspots/{analysis_id}")
+@private.get("/api/hotspots/{analysis_id}")
 def get_hotspots(analysis_id: str) -> dict[str, Any]:
     analysis_dir = _require_completed(analysis_id)
     hotspots_file = analysis_dir / "hotspots.json"
@@ -345,7 +586,7 @@ def get_hotspots(analysis_id: str) -> dict[str, Any]:
     return json.loads(hotspots_file.read_text(encoding="utf-8"))
 
 
-@app.get("/api/validation/{analysis_id}")
+@private.get("/api/validation/{analysis_id}")
 def get_validation(analysis_id: str) -> dict[str, Any]:
     analysis_dir = _validate_analysis_id(analysis_id)
     validation_file = analysis_dir / "validation.json"
@@ -361,8 +602,8 @@ def get_validation(analysis_id: str) -> dict[str, Any]:
     }
 
 
-@app.post("/api/validation/{analysis_id}/import")
-async def import_validation_labels(analysis_id: str, file: UploadFile = File(...)) -> dict[str, Any]:
+@private.post("/api/validation/{analysis_id}/import")
+async def import_validation_labels(request: Request, analysis_id: str, file: UploadFile = File(...)) -> dict[str, Any]:
     analysis_dir = _require_completed(analysis_id)
     raw = await file.read()
     if len(raw) > MAX_UPLOAD_BYTES:
@@ -384,10 +625,14 @@ async def import_validation_labels(analysis_id: str, file: UploadFile = File(...
         res_data = json.loads(res_file.read_text(encoding="utf-8"))
         res_data["validation_status"] = result["validation_status"]
         res_file.write_text(json.dumps(res_data, indent=2), encoding="utf-8")
+    if CLOUD:
+        from starlette.concurrency import run_in_threadpool
+        (analysis_dir / "reference.csv").write_bytes(raw)
+        await run_in_threadpool(save_snapshot, request.state.owner, analysis_id)
     return result
 
 
-@app.get("/api/validation/{analysis_id}/sheet")
+@private.get("/api/validation/{analysis_id}/sheet")
 def get_validation_sheet(analysis_id: str) -> FileResponse:
     _require_completed(analysis_id)
     pdf_path = build_blind_review_pdf(analysis_id)
@@ -398,13 +643,13 @@ def get_validation_sheet(analysis_id: str) -> FileResponse:
     )
 
 
-@app.post("/api/boundary/{analysis_id}")
+@private.post("/api/boundary/{analysis_id}")
 def check_custom_boundary(analysis_id: str, req: BoundaryRequest) -> dict[str, Any]:
     _require_completed(analysis_id)
     return analyze_boundary_intersection(analysis_id, req.name, req.geometry)
 
 
-@app.get("/api/timeline/{analysis_id}")
+@private.get("/api/timeline/{analysis_id}")
 def get_timeline(analysis_id: str) -> dict[str, Any]:
     analysis_dir = _require_completed(analysis_id)
     tl_file = analysis_dir / "timeline.json"
@@ -421,8 +666,8 @@ def get_timeline(analysis_id: str) -> dict[str, Any]:
     }
 
 
-@app.post("/api/timeline/{analysis_id}")
-def generate_timeline(analysis_id: str, req: TimelineRequest) -> dict[str, Any]:
+@private.post("/api/timeline/{analysis_id}")
+def generate_timeline(request: Request, analysis_id: str, req: TimelineRequest) -> dict[str, Any]:
     analysis_dir = _require_completed(analysis_id)
     results = json.loads((analysis_dir / "results.json").read_text(encoding="utf-8"))
     years = req.years or [results["start_year"], results["end_year"]]
@@ -458,17 +703,23 @@ def generate_timeline(analysis_id: str, req: TimelineRequest) -> dict[str, Any]:
         "series": series,
     }
     (analysis_dir / "timeline.json").write_text(json.dumps(payload, indent=2), encoding="utf-8")
+    if CLOUD:
+        save_snapshot(request.state.owner, analysis_id)
     return payload
 
 
-@app.post("/api/chat")
-def post_chat(req: ChatRequest) -> dict[str, Any]:
+@private.post("/api/chat")
+def post_chat(request: Request, req: ChatRequest) -> dict[str, Any]:
+    if CLOUD:
+        owned(request, req.analysis_id)
     _require_completed(req.analysis_id)
     return ai_service.answer_question(req.analysis_id, req.message)
 
 
-@app.get("/api/report/{analysis_id}")
-def get_report(analysis_id: str, rebuild: bool = Query(default=False)) -> FileResponse:
+@private.get("/api/report/{analysis_id}")
+def get_report(request: Request, analysis_id: str, rebuild: bool = Query(default=False)) -> Response:
+    if CLOUD:
+        return download(request, "report", "application/pdf", "pdf")
     _require_completed(analysis_id)
     pdf_path = build_analysis_pdf(analysis_id, force_rebuild=rebuild)
     return FileResponse(
@@ -478,7 +729,7 @@ def get_report(analysis_id: str, rebuild: bool = Query(default=False)) -> FileRe
     )
 
 
-@app.get("/api/export/{analysis_id}/csv")
+@private.get("/api/export/{analysis_id}/csv")
 def export_csv(analysis_id: str) -> Response:
     _require_completed(analysis_id)
     csv_text = export_metrics_csv(analysis_id)
@@ -489,13 +740,13 @@ def export_csv(analysis_id: str) -> Response:
     )
 
 
-@app.get("/api/export/{analysis_id}/json")
+@private.get("/api/export/{analysis_id}/json")
 def export_json(analysis_id: str) -> JSONResponse:
     analysis_dir = _require_completed(analysis_id)
     return JSONResponse(content=json.loads((analysis_dir / "results.json").read_text(encoding="utf-8")))
 
 
-@app.get("/outputs/{analysis_id}/{filename}")
+@private.get("/outputs/{analysis_id}/{filename}")
 def get_output_file(analysis_id: str, filename: str) -> FileResponse:
     analysis_dir = _validate_analysis_id(analysis_id)
     if filename not in APPROVED_OUTPUT_FILES:
@@ -504,3 +755,6 @@ def get_output_file(analysis_id: str, filename: str) -> FileResponse:
     if not file_path.is_relative_to(analysis_dir.resolve()) or not file_path.exists():
         raise HTTPException(status_code=404, detail="Output file not found")
     return FileResponse(path=str(file_path), media_type="image/png", filename=filename)
+
+
+app.include_router(private)

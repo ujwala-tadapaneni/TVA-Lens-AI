@@ -11,6 +11,7 @@
 - Temporal median compositing preserves physical reflectance scaling (`DN / 10000`).
 - Both periods are retrieved onto an identical `EPSG:4326` grid (`width × height`, affine transform, origin, and bounds) via Earth Engine `computePixels`.
 - Resampling 20 m SWIR bands (`B11`, `B12`) onto the output grid does not create new 10 m spatial detail.
+- Search results only navigate the map. Analysis requires a user-plotted radius center or polygon. Circle masks use geodesic distance; polygon masks test each grid-cell center against the outer ring and holes. Pixels outside the selection are excluded from inference, statistics, validation samples, hotspots, and exported map pixels.
 
 ## 3. Classification & Uncertainty
 - Dynamic World class probabilities are averaged across valid observations per window.
@@ -28,10 +29,10 @@
 - **No Double Counting:** Overlapping categories (e.g. `trees -> built` appears in both `tree_loss` and `urban_expansion`) are combined via boolean union for `changed_area_km2`.
 - Explicit grouping: Vegetation = `{trees, grass, flooded_vegetation, shrub_and_scrub}`; Tree = `{trees}`.
 - Local equirectangular pixel area correction (`cos(mean_lat)`) avoids Web Mercator distortion.
+- Total selected area is the sum of selected grid-cell areas; valid coverage uses only those selected cells. Boundary area is therefore approximated at the analysis grid resolution, and pixel inspection rejects clicks outside the exact AOI or its rasterized cells.
 
 ## 6. Validation & Limitations
 - Stratified ~100-sample `labels.csv` and blind review PDF sheet hide predictions during manual annotation.
 - Validation stays `"pending"` until labeled CSV rows are imported via `POST /api/validation/{id}/import`.
 - Model probabilities are never treated as ground-truth accuracy.
 - Satellite detections cannot confirm illegal construction, exact carbon emissions, or exact biodiversity loss.
-

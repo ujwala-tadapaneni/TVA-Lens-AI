@@ -31,17 +31,26 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Separator } from "@/components/ui/separator";
+import { useAnalysisRestore } from "@/hooks/useAnalysisRestore";
 import { terraApi } from "@/lib/api";
 import { useTerraStore } from "@/store/useTerraStore";
 import type { ReportPayload } from "@/types";
 
 export function ReportsView() {
   const results = useTerraStore((s) => s.results);
+  const { restoring, restoreError, retryRestore } = useAnalysisRestore();
   const [report, setReport] = useState<ReportPayload | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(Boolean(results.analysisId));
+  const [error, setError] = useState<string | null>(
+    results.analysisId ? null : "Run an analysis before generating a report."
+  );
 
   const loadReport = useCallback(async () => {
+    if (!results.analysisId) {
+      setLoading(false);
+      setError("Run an analysis before generating a report.");
+      return;
+    }
     setLoading(true);
     setError(null);
     try {
@@ -57,6 +66,9 @@ export function ReportsView() {
   }, [results]);
 
   useEffect(() => {
+    if (!results.analysisId) {
+      return;
+    }
     let active = true;
     terraApi
       .report(results)
@@ -84,10 +96,15 @@ export function ReportsView() {
   }, [results]);
 
   const handlePrintOrPdf = (kind: "pdf" | "print") => {
+    if (!results.analysisId) {
+      toast.error("No analysis report is available");
+      return;
+    }
     if (kind === "pdf") {
-      toast.info("Opening browser PDF print dialog", {
-        description: "Choose 'Save as PDF' as the destination to export.",
-      });
+      void terraApi
+        .download(results.analysisId, "pdf")
+        .catch(() => toast.error("PDF download failed. Check your session and retry."));
+      return;
     }
     window.print();
   };
@@ -99,6 +116,12 @@ export function ReportsView() {
       "Section,Metric,Value,Unit",
       `Summary,Analysis ID,${analysis.analysisId},ID`,
       `Summary,Location,"${analysis.location.name}",Region`,
+      `Summary,AOI Type,${analysis.analysisSelection?.mode ?? "unavailable"},Type`,
+      `Summary,Selected AOI Area,${analysis.analysisSelection?.areaSqKm ?? analysis.metrics.totalAreaSqKm},sq km`,
+      `Summary,AOI Center,"${analysis.analysisSelection?.latitude ?? analysis.location.latitude},${analysis.analysisSelection?.longitude ?? analysis.location.longitude}",Latitude longitude`,
+      ...(analysis.analysisSelection?.mode === "radius"
+        ? [`Summary,AOI Radius,${analysis.analysisSelection.radiusKm},km`]
+        : []),
       `Summary,Window,${analysis.startYear}-${analysis.endYear},Years`,
       `Summary,Total Area,${analysis.metrics.totalAreaSqKm},sq km`,
       `Summary,Changed Area,${analysis.metrics.changedAreaSqKm},sq km`,
@@ -115,7 +138,7 @@ export function ReportsView() {
       "Hotspot Zone,Transition,Area (sq km),Severity,Confidence",
       ...analysis.hotspots.map(
         (h) =>
-          `"${h.zoneName}","${h.transitionType}",${h.areaSqKm},${h.severity},${Math.round(h.confidence * 100)}%`
+          `"${h.zoneName}","${h.transitionType}",${h.areaSqKm},${h.severity},${h.confidence === null ? "Unavailable" : `${Math.round(h.confidence * 100)}%`}`
       ),
     ];
 
@@ -133,10 +156,18 @@ export function ReportsView() {
     });
   };
 
-  if (loading) {
+  if (restoring || loading) {
     return (
       <div className="mx-auto max-w-6xl px-4 py-8 sm:px-6 lg:px-8">
         <SkeletonDashboard />
+      </div>
+    );
+  }
+
+  if (restoreError) {
+    return (
+      <div className="mx-auto max-w-4xl px-4 py-12 sm:px-6 lg:px-8">
+        <ErrorCard message={restoreError} onRetry={retryRestore} />
       </div>
     );
   }
@@ -307,7 +338,8 @@ export function ReportsView() {
                   alt={`Baseline ${analysis.startYear}`}
                   width={1200}
                   height={750}
-                  className="aspect-[16/10] w-full object-cover"
+                  unoptimized
+                  className="aspect-[16/10] w-full object-contain"
                 />
                 <div className="p-2.5 text-xs font-medium text-slate-300">
                   Baseline Scene ({analysis.startYear})
@@ -319,7 +351,8 @@ export function ReportsView() {
                   alt={`Target ${analysis.endYear}`}
                   width={1200}
                   height={750}
-                  className="aspect-[16/10] w-full object-cover"
+                  unoptimized
+                  className="aspect-[16/10] w-full object-contain"
                 />
                 <div className="p-2.5 text-xs font-medium text-[#00E5A0]">
                   Target Scene ({analysis.endYear})
@@ -331,7 +364,8 @@ export function ReportsView() {
                   alt="AI Change Mask"
                   width={1200}
                   height={750}
-                  className="aspect-[16/10] w-full object-cover"
+                  unoptimized
+                  className="aspect-[16/10] w-full object-contain"
                 />
                 <div className="p-2.5 text-xs font-medium text-[#00C8FF]">
                   AI Change Segmentation Mask
@@ -362,7 +396,7 @@ export function ReportsView() {
                     />
                     <Bar dataKey="areaSqKm" radius={[5, 5, 0, 0]}>
                       {analysis.classDistribution.map((entry) => (
-                        <Cell key={entry.key} fill={entry.color} />
+                        <Cell key={entry.category ?? entry.key} fill={entry.color} />
                       ))}
                     </Bar>
                   </BarChart>
@@ -519,13 +553,21 @@ export function ReportsView() {
             </div>
           </section>
 
-          {/* Model Reliability Footer */}
+          {/* Reference Validation Footer */}
           <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#203047] pt-4 font-mono text-[11px] text-slate-400">
             <span>
-              Verified by TerraFormer Siamese Swin-U-Net · Accuracy{" "}
-              {report.validationSnapshot.accuracy}% · F1{" "}
-              {report.validationSnapshot.f1Score}% · IoU{" "}
-              {report.validationSnapshot.iou}%
+              Reference validation · Accuracy{" "}
+              {report.validationSnapshot.accuracy === null
+                ? "Unavailable"
+                : `${report.validationSnapshot.accuracy}%`}{" "}
+              · F1{" "}
+              {report.validationSnapshot.f1Score === null
+                ? "Unavailable"
+                : `${report.validationSnapshot.f1Score}%`}{" "}
+              · IoU{" "}
+              {report.validationSnapshot.iou === null
+                ? "Unavailable"
+                : `${report.validationSnapshot.iou}%`}
             </span>
             <span>Generated {new Date(report.generatedAt).toLocaleDateString()}</span>
           </div>

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from html import escape
 from pathlib import Path
 
 from reportlab.lib import colors
@@ -22,7 +23,7 @@ def _footer(canvas, doc) -> None:
     canvas.saveState()
     canvas.setFont("Helvetica", 8)
     canvas.setFillColor(SLATE)
-    canvas.drawString(40, 24, "TerraLens AI — Every Pixel Tells a Story | IGNITE 2026")
+    canvas.drawString(40, 24, "TVA Lens AI — Every Pixel Tells a Story | IGNITE 2026")
     canvas.drawRightString(A4[0] - 40, 24, f"Page {doc.page}")
     canvas.restoreState()
 
@@ -40,6 +41,15 @@ def build_analysis_pdf(analysis_id: str, force_rebuild: bool = False) -> Path:
     validation = json.loads(val_file.read_text(encoding="utf-8")) if val_file.exists() else {"status": "pending"}
     metrics = results["metrics"]
     is_sim = results["mode"] == "simulated"
+    selection = results.get("analysis_selection", {})
+    selection_label = (
+        f"Polygon AOI ({metrics['total_area_km2']:.4f} km²)"
+        if selection.get("mode") == "polygon"
+        else (
+            f"{selection.get('radius_km', results.get('radius_km'))} km radius "
+            f"({metrics['total_area_km2']:.4f} km² selected)"
+        )
+    )
 
     doc = SimpleDocTemplate(str(pdf_path), pagesize=A4, leftMargin=40, rightMargin=40, topMargin=38, bottomMargin=40)
     styles = getSampleStyleSheet()
@@ -50,7 +60,7 @@ def build_analysis_pdf(analysis_id: str, force_rebuild: bool = False) -> Path:
     badge_label = "SIMULATED DEMONSTRATION" if is_sim else "GOOGLE EARTH ENGINE SATELLITE DATA"
 
     story = [
-        Paragraph("TerraLens AI — Land Transformation Report", title_style),
+        Paragraph("TVA Lens AI — Land Transformation Report", title_style),
         Paragraph(
             f"<font color='{badge_color}'><b>{badge_label}</b></font> &nbsp;|&nbsp; "
             f"<b>Analysis ID:</b> {analysis_id}",
@@ -58,14 +68,14 @@ def build_analysis_pdf(analysis_id: str, force_rebuild: bool = False) -> Path:
         ),
         Spacer(1, 4),
         Paragraph(
-            f"<b>Location:</b> {results['location']} ({results['latitude']}, {results['longitude']}) "
-            f"&nbsp;|&nbsp; <b>Period:</b> {results['start_year']} – {results['end_year']} "
-            f"&nbsp;|&nbsp; <b>Radius:</b> {results['radius_km']} km",
+            f"<b>Analyzed AOI:</b> {escape(results['location'])} ({results['latitude']}, {results['longitude']}) "
+            f"&nbsp;|&nbsp; <b>Selection:</b> {selection_label} "
+            f"&nbsp;|&nbsp; <b>Period:</b> {results['start_year']} – {results['end_year']}",
             body_style,
         ),
         Spacer(1, 10),
         Paragraph("Executive Summary", h2_style),
-        Paragraph(results["summary"], body_style),
+        Paragraph(escape(results["summary"]), body_style),
         Spacer(1, 10),
     ]
 

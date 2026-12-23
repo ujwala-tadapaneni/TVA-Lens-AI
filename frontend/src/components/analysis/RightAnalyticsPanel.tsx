@@ -53,7 +53,7 @@ export function RightAnalyticsPanel() {
             {metrics.changedAreaSqKm} <span className="text-xs font-normal">km²</span>
           </p>
           <span className="text-[10px] text-slate-400">
-            {metrics.changedAreaPct}% of AOI
+            {metrics.changedAreaPct === null ? "Unavailable" : `${metrics.changedAreaPct}%`} of AOI
           </span>
         </div>
 
@@ -66,7 +66,7 @@ export function RightAnalyticsPanel() {
             <span className="text-xs font-normal">km²</span>
           </p>
           <span className="text-[10px] text-slate-400">
-            -{metrics.vegetationLossPct}% share
+            {metrics.vegetationLossPct === null ? "Unavailable" : `-${metrics.vegetationLossPct}% share`}
           </span>
         </div>
 
@@ -79,7 +79,7 @@ export function RightAnalyticsPanel() {
             <span className="text-xs font-normal">km²</span>
           </p>
           <span className="text-[10px] text-slate-400">
-            +{metrics.urbanExpansionPct}% sprawl
+            {metrics.urbanExpansionPct === null ? "Unavailable" : `+${metrics.urbanExpansionPct}% sprawl`}
           </span>
         </div>
 
@@ -91,7 +91,7 @@ export function RightAnalyticsPanel() {
             -{metrics.waterLossSqKm} <span className="text-xs font-normal">km²</span>
           </p>
           <span className="text-[10px] text-slate-400">
-            -{metrics.waterLossPct}% delta
+            {metrics.waterLossPct === null ? "Unavailable" : `-${metrics.waterLossPct}% delta`}
           </span>
         </div>
       </div>
@@ -105,46 +105,59 @@ export function RightAnalyticsPanel() {
               Pixel Spectral Inspector
             </span>
             <span className="font-mono text-[10px] text-slate-400">
-              {Math.round(inspectedPixel.confidence * 100)}% conf
+              {inspectedPixel.confidence === null ? "Unavailable" : `${Math.round(inspectedPixel.confidence * 100)}% conf`}
             </span>
           </div>
           <p className="text-[11px] text-slate-300">{inspectedPixel.zoneLabel}</p>
           <p className="mt-0.5 font-mono text-[10px] text-slate-400">
-            {inspectedPixel.latitude}°N, {inspectedPixel.longitude}°E ·{" "}
-            {inspectedPixel.elevationMeters}m elev
+            {Math.abs(inspectedPixel.latitude)}°{inspectedPixel.latitude < 0 ? "S" : "N"},{" "}
+            {Math.abs(inspectedPixel.longitude)}°{inspectedPixel.longitude < 0 ? "W" : "E"} ·{" "}
+            {inspectedPixel.elevationMeters === null ? "Elevation unavailable" : `${inspectedPixel.elevationMeters}m elev`}
           </p>
           <div className="mt-2 flex items-center gap-2 text-[11px]">
             <Badge
               variant="outline"
-              className={LAND_COVER_META[inspectedPixel.classBefore].badgeClass}
+              className={
+                inspectedPixel.classBefore
+                  ? LAND_COVER_META[inspectedPixel.classBefore].badgeClass
+                  : "border-slate-500/40 text-slate-400"
+              }
             >
-              {LAND_COVER_META[inspectedPixel.classBefore].label}
+              {inspectedPixel.classBefore
+                ? LAND_COVER_META[inspectedPixel.classBefore].label
+                : "Unavailable"}
             </Badge>
             <span className="text-slate-500">→</span>
             <Badge
               variant="outline"
-              className={LAND_COVER_META[inspectedPixel.classAfter].badgeClass}
+              className={
+                inspectedPixel.classAfter
+                  ? LAND_COVER_META[inspectedPixel.classAfter].badgeClass
+                  : "border-slate-500/40 text-slate-400"
+              }
             >
-              {LAND_COVER_META[inspectedPixel.classAfter].label}
+              {inspectedPixel.classAfter
+                ? LAND_COVER_META[inspectedPixel.classAfter].label
+                : "Unavailable"}
             </Badge>
           </div>
           <div className="mt-2.5 grid grid-cols-3 gap-1.5 text-center font-mono text-[10px]">
             <div className="rounded bg-[#111C2E] p-1.5">
               <div className="text-slate-400">NDVI</div>
               <div className="text-[#00E5A0]">
-                {inspectedPixel.ndviBefore} → {inspectedPixel.ndviAfter}
+                {inspectedPixel.ndviBefore ?? "Unavailable"} → {inspectedPixel.ndviAfter ?? "Unavailable"}
               </div>
             </div>
             <div className="rounded bg-[#111C2E] p-1.5">
               <div className="text-slate-400">NDWI</div>
               <div className="text-[#00C8FF]">
-                {inspectedPixel.ndwiBefore} → {inspectedPixel.ndwiAfter}
+                {inspectedPixel.ndwiBefore ?? "Unavailable"} → {inspectedPixel.ndwiAfter ?? "Unavailable"}
               </div>
             </div>
             <div className="rounded bg-[#111C2E] p-1.5">
               <div className="text-slate-400">NDBI</div>
               <div className="text-amber-400">
-                {inspectedPixel.ndbiBefore} → {inspectedPixel.ndbiAfter}
+                {inspectedPixel.ndbiBefore ?? "Unavailable"} → {inspectedPixel.ndbiAfter ?? "Unavailable"}
               </div>
             </div>
           </div>
@@ -158,7 +171,7 @@ export function RightAnalyticsPanel() {
         </span>
         <div className="space-y-2">
           {classDistribution.map((cls) => (
-            <div key={cls.key} className="space-y-1">
+            <div key={cls.category ?? cls.key} className="space-y-1">
               <div className="flex items-center justify-between text-xs">
                 <span className="text-slate-300">{cls.label}</span>
                 <span className="font-mono text-[11px] text-slate-300">

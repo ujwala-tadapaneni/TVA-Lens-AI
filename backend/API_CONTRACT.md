@@ -132,7 +132,7 @@ Validates the request, creates an `analysis_id`, and starts background processin
   "geometry": null
 }
 ```
-*(Optional `geometry`: closed GeoJSON `Polygon` with `[lon, lat]` coordinates and area `<= 25.0 km²`.)*
+The frontend `location` label is descriptive only. A radius selection uses the submitted center and `radius_km`; `geometry` is `null`. A polygon selection submits a closed GeoJSON `Polygon` with `[lon, lat]` coordinates, sets `radius_km` to `null`, and is limited to `25.0 km²`. The backend rasterizes only the selected geometry at pixel centers; the surrounding rectangle is a storage grid, not the analysis area.
 
 **Example Response (`202`):**
 ```json
@@ -146,7 +146,7 @@ Validates the request, creates an `analysis_id`, and starts background processin
 ```
 
 ### 5. `GET /api/status/{id}`
-Poll this endpoint every `500ms`–`1000ms` after `POST /api/analyze` until `status` becomes `"completed"` or `"failed"`.
+Poll this endpoint every `3` seconds after `POST /api/analyze` until `status` becomes `"completed"` or `"failed"`.
 
 **Example Response (`200`):**
 ```json
@@ -161,6 +161,7 @@ Poll this endpoint every `500ms`–`1000ms` after `POST /api/analyze` until `sta
 
 ### 6. `GET /api/results/{id}`
 Returns area statistics, land-cover distributions, transformation matrix, summary, and limitations. Returns `409` if still processing.
+The response includes `analysis_selection` (`mode`, exact polygon geometry, center, radius where applicable, and rasterized selected area). Area statistics, masks, hotspot footprints, and exported maps are restricted to that AOI.
 
 **Example Response (`200`):**
 ```json
@@ -224,7 +225,7 @@ Returns area statistics, land-cover distributions, transformation matrix, summar
 Returns geographic bounds and image URLs for all 11 layers (`before`, `after`, `vegetation_loss`, `vegetation_gain`, `urban_expansion`, `agricultural_loss`, `water_loss`, `water_gain`, `bare_ground_changes`, `changed`, `uncertain`).
 
 ### 8. `GET /api/pixel/{id}?lat=17.82&lon=83.35`
-Query parameters: `lat` (float, `-90..90`), `lon` (float, `-180..180`). Returns `422` if outside the analysis bounds.
+Query parameters: `lat` (float, `-90..90`), `lon` (float, `-180..180`). Returns `422` if outside the analysis bounds or the selected AOI.
 
 ### 9. `GET /api/hotspots/{id}`
 Returns up to 5 ranked change hotspots with `rank`, `hotspot_id`, `severity`, `center_lat`, `center_lon`, `bounds`, `changed_area_km2`, `changed_pixels`, `dominant_change`.
@@ -241,6 +242,9 @@ Returns a downloadable `application/pdf` report (`terralens-report-{id}.pdf`).
 
 ### 13. `GET /outputs/{id}/{filename}`
 Serves approved PNG image layers only. Any unapproved file or path traversal returns `404`.
+
+### Satellite map tiles: `GET /api/satellite/tiles/{z}/{x}/{y}.png`
+Returns an `image/png` tile rendered from a recent, cloud-masked Sentinel-2 true-color composite. Earth Engine credentials remain server-side; tile responses are cached for 15 minutes. Returns `503` if Earth Engine imagery is unavailable. This endpoint is an optional Sentinel-2 composite, not the global map basemap; cloudy or unavailable pixels should reveal the underlying basemap rather than be treated as missing map coverage.
 
 ---
 
@@ -263,7 +267,36 @@ Preserves all Mission 01 fields and adds:
   "configured": true,
   "connected": false,
   "status": "unverified"
-}
+},
+"storage_mode": "supabase",
+"supabase_configured": true,
+"database_connected": true,
+"storage_connected": true
 ```
-*(Reflects fast in-memory state; does not run live Earth Engine queries on every health check.)*
+The storage connection flags reflect a successful read-only table/bucket check and are cached briefly. They are false when credentials are missing or connectivity has not been verified. Earth Engine health remains a fast in-memory check and does not run live queries on every request.
 
+## Private Supabase history
+
+When `STORAGE_MODE=supabase`, analysis-specific routes require
+`Authorization: Bearer <Supabase access token>`. The backend validates the token
+with Supabase Auth and derives the owner ID from that verified user; it never
+accepts an owner ID from the request body. The public landing page and health,
+geocoding, date, region, and basemap endpoints remain public.
+
+Each accepted `POST /api/analyze` receives a distinct 32-character lowercase
+hexadecimal ID and a `202 Accepted` response. Its original request and plotted
+geometry are saved before processing; completed results, validation state, a
+PDF report, and a checksummed private ZIP are saved before the history status is
+marked completed. Failed processing or incomplete uploads remain failed and
+can be rerun as a new analysis.
+
+`GET /api/history` is owner-scoped and supports `limit`, `offset`, `search`,
+`status`, `year` (start year), `mode`, and `selection_type` filters.
+`GET /api/history/{analysis_id}` returns one owned record, and
+`GET /api/history/{analysis_id}/archive` streams its ZIP after ownership and
+SHA-256 verification. `GET /api/report/{analysis_id}` streams its PDF with the
+same checks. Protected `/outputs/{analysis_id}/{filename}` routes restore
+approved files from the private archive when the local cache is absent.
+
+No database migration is required: the integration uses the provisioned
+`public.terralens_searches` table and private `terralens-private` bucket.
