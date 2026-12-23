@@ -107,7 +107,7 @@ export function AnalysisSidebar() {
     const q = searchQuery.trim();
     if (!q) return;
     if (filteredLocations.length > 0 && filteredLocations[0].name.toLowerCase() === q.toLowerCase()) {
-      setSelectedLocation({ ...filteredLocations[0], zoom: 16 });
+      setSelectedLocation({ ...filteredLocations[0], zoom: 18 });
       return;
     }
     setSearchingPlace(true);
@@ -126,7 +126,7 @@ export function AnalysisSidebar() {
       }>;
       if (!matches.length) {
         if (filteredLocations.length > 0) {
-          setSelectedLocation({ ...filteredLocations[0], zoom: 16 });
+          setSelectedLocation({ ...filteredLocations[0], zoom: 18 });
         }
         return;
       }
@@ -139,13 +139,13 @@ export function AnalysisSidebar() {
         country: parts[parts.length - 1] || "",
         latitude: Number(m.lat),
         longitude: Number(m.lon),
-        zoom: 16,
+        zoom: 18,
         description: m.display_name,
         biome: m.type ? `Geocoded (${m.type})` : "Searched Location",
       });
     } catch {
       if (filteredLocations.length > 0) {
-        setSelectedLocation({ ...filteredLocations[0], zoom: 16 });
+        setSelectedLocation({ ...filteredLocations[0], zoom: 18 });
       }
     } finally {
       setSearchingPlace(false);

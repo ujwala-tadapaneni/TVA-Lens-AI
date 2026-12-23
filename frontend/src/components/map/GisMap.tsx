@@ -431,14 +431,20 @@ export function GisMap({ pixelInspectActive, clearTrigger }: GisMapProps) {
       didMountLocationRef.current = true;
       return;
     }
-    const targetZoom = Math.max(selectedLocation.zoom, 16);
+    const targetBbox = turf.bbox(
+      turf.circle([selectedLocation.longitude, selectedLocation.latitude], 0.15, {
+        steps: 16,
+        units: "kilometers",
+      })
+    );
     map.stop();
-    map.easeTo({
-      center: [selectedLocation.longitude, selectedLocation.latitude],
-      zoom: targetZoom,
-      duration: 850,
-      essential: true,
-    });
+    map.fitBounds(
+      [
+        [targetBbox[0], targetBbox[1]],
+        [targetBbox[2], targetBbox[3]],
+      ],
+      { padding: 24, maxZoom: 18, duration: 850, essential: true }
+    );
   }, [selectedLocation]);
 
   useEffect(() => {
@@ -801,14 +807,19 @@ export function GisMap({ pixelInspectActive, clearTrigger }: GisMapProps) {
                 );
                 return;
               }
-              map.easeTo({
-                center: [selectedLocation.longitude, selectedLocation.latitude],
-                zoom: Math.max(selectedLocation.zoom, 16),
-                bearing: 0,
-                pitch: 0,
-                duration: 700,
-                essential: true,
-              });
+              const targetBbox = turf.bbox(
+                turf.circle([selectedLocation.longitude, selectedLocation.latitude], 0.15, {
+                  steps: 16,
+                  units: "kilometers",
+                })
+              );
+              map.fitBounds(
+                [
+                  [targetBbox[0], targetBbox[1]],
+                  [targetBbox[2], targetBbox[3]],
+                ],
+                { padding: 24, maxZoom: 18, duration: 700, essential: true }
+              );
             }}
             title="Re-center AOI"
             className="rounded-none border-b border-[#203047] text-slate-200 hover:bg-[#00C8FF]/15 hover:text-[#00C8FF]"
