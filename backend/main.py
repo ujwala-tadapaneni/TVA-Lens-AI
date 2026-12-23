@@ -148,6 +148,13 @@ def _background_runner(analysis_id: str, req: AnalyzeRequest, mode: str, owner: 
             _active_jobs.discard(analysis_id)
 
 
+@app.api_route("/", methods=["GET", "HEAD"], include_in_schema=False)
+@app.get("/healthz", include_in_schema=False)
+def liveness() -> dict[str, str]:
+    """Fast process check independent of external APIs. Use /api/health for diagnostics."""
+    return {"service": config.APP_NAME, "status": "running", "health": "/api/health"}
+
+
 @app.get("/api/health")
 def get_health() -> dict[str, Any]:
     with _jobs_lock:

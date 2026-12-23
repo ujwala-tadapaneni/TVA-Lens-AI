@@ -97,6 +97,10 @@ MIN_VALID_OBSERVATIONS = parse_positive_int(
 CACHE_ENABLED = parse_bool(os.getenv("CACHE_ENABLED"), default=True)
 
 _raw_origins = os.getenv("ALLOWED_ORIGINS", "http://localhost:3000,http://127.0.0.1:3000")
+# Preserve existing local and custom domains when adding the hosted frontend.
+_frontend_origin = os.getenv("FRONTEND_ORIGIN", "").strip().rstrip("/")
+if _frontend_origin:
+    _raw_origins += "," + _frontend_origin
 ALLOWED_ORIGINS = [
     origin.strip() for origin in _raw_origins.split(",") if origin.strip()
 ]
