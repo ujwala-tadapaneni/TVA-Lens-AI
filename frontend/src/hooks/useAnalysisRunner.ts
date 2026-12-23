@@ -37,6 +37,7 @@ export function useAnalysisRunner() {
 
       const { analysisId, result } = await terraApi.analyze({
         locationId: selectedLocation.id,
+        locationName: selectedLocation.name,
         latitude: selectedLocation.latitude,
         longitude: selectedLocation.longitude,
         startYear,
@@ -70,6 +71,7 @@ export function useAnalysisRunner() {
     endYear,
     radiusKm,
     selectedLocation.id,
+    selectedLocation.name,
     selectedLocation.latitude,
     selectedLocation.longitude,
     setAnalysisError,

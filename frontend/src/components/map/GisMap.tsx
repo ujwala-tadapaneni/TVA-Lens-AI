@@ -94,6 +94,7 @@ export function GisMap({ pixelInspectActive, clearTrigger }: GisMapProps) {
   const drawRef = useRef<TerraDraw | null>(null);
   const markersRef = useRef<Marker[]>([]);
   const inspectRef = useRef(pixelInspectActive);
+  const didMountLocationRef = useRef(false);
 
   const [mapReady, setMapReady] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
@@ -397,14 +398,21 @@ export function GisMap({ pixelInspectActive, clearTrigger }: GisMapProps) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Fly to selectedLocation changes
+  // Smoothly zoom IN to selectedLocation changes without parabolic zoom-out
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
-    map.flyTo({
+    if (!didMountLocationRef.current) {
+      didMountLocationRef.current = true;
+      return;
+    }
+    const targetZoom = Math.max(selectedLocation.zoom, 12.5);
+    map.stop();
+    map.easeTo({
       center: [selectedLocation.longitude, selectedLocation.latitude],
-      zoom: selectedLocation.zoom,
-      duration: 1100,
+      zoom: targetZoom,
+      duration: 850,
+      essential: true,
     });
   }, [selectedLocation]);
 
@@ -550,10 +558,11 @@ export function GisMap({ pixelInspectActive, clearTrigger }: GisMapProps) {
       el.addEventListener("click", (evt) => {
         evt.stopPropagation();
         setSelectedHotspotId(hs.id);
-        map.flyTo({
+        map.easeTo({
           center: hs.coordinates,
-          zoom: Math.max(12.5, map.getZoom()),
-          duration: 800,
+          zoom: Math.max(13, map.getZoom()),
+          duration: 650,
+          essential: true,
         });
       });
 
@@ -629,11 +638,13 @@ export function GisMap({ pixelInspectActive, clearTrigger }: GisMapProps) {
             variant="ghost"
             size="icon-sm"
             onClick={() =>
-              mapRef.current?.flyTo({
+              mapRef.current?.easeTo({
                 center: [selectedLocation.longitude, selectedLocation.latitude],
-                zoom: selectedLocation.zoom,
+                zoom: Math.max(selectedLocation.zoom, 12.5),
                 bearing: 0,
                 pitch: 0,
+                duration: 700,
+                essential: true,
               })
             }
             title="Re-center AOI"

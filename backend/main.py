@@ -12,7 +12,7 @@ import uuid
 from pathlib import Path
 from typing import Any
 
-from fastapi import BackgroundTasks, FastAPI, File, HTTPException, Query, UploadFile
+from fastapi import BackgroundTasks, FastAPI, File, Header, HTTPException, Query, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, Response
 
@@ -41,9 +41,9 @@ from config import (
     SUGGESTED_REGIONS,
     SUPPORTED_YEARS,
 )
-from models import AnalyzeRequest, BoundaryRequest, ChatRequest, TimelineRequest
+from models import AnalyzeRequest, BoundaryRequest, ChatRequest, LoginRequest, RegisterRequest, TimelineRequest
 from report import build_analysis_pdf
-from services import ai_service, earth_engine_service as ee_service
+from services import ai_service, auth_service, earth_engine_service as ee_service
 from services.validation_service import build_blind_review_pdf, evaluate_reference_csv
 
 logging.basicConfig(
@@ -115,6 +115,42 @@ def _background_runner(analysis_id: str, req: AnalyzeRequest, mode: str) -> None
     finally:
         with _jobs_lock:
             _active_jobs.discard(analysis_id)
+
+
+@app.post("/api/auth/register", status_code=201)
+def auth_register(req: RegisterRequest) -> dict[str, Any]:
+    """Create a new user account in Supabase `users` table (or local SQLite fallback)."""
+    try:
+        return auth_service.register_user(req.email, req.password, req.full_name)
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except Exception as exc:
+        logger.exception("Registration failed")
+        raise HTTPException(status_code=503, detail="Authentication service unavailable") from exc
+
+
+@app.post("/api/auth/login")
+def auth_login(req: LoginRequest) -> dict[str, Any]:
+    """Authenticate an existing user account and return a bearer token."""
+    try:
+        return auth_service.login_user(req.email, req.password)
+    except PermissionError as exc:
+        raise HTTPException(status_code=401, detail=str(exc)) from exc
+    except Exception as exc:
+        logger.exception("Login failed")
+        raise HTTPException(status_code=503, detail="Authentication service unavailable") from exc
+
+
+@app.get("/api/auth/me")
+def auth_me(authorization: str = Header(default="")) -> dict[str, Any]:
+    """Return the authenticated user's profile from a bearer token."""
+    if not authorization.lower().startswith("bearer "):
+        raise HTTPException(status_code=401, detail="Missing bearer token")
+    token = authorization[7:].strip()
+    try:
+        return {"user": auth_service.get_current_user_from_token(token)}
+    except (ValueError, PermissionError) as exc:
+        raise HTTPException(status_code=401, detail=str(exc)) from exc
 
 
 @app.get("/api/health")
@@ -432,9 +468,9 @@ def post_chat(req: ChatRequest) -> dict[str, Any]:
 
 
 @app.get("/api/report/{analysis_id}")
-def get_report(analysis_id: str) -> FileResponse:
+def get_report(analysis_id: str, rebuild: bool = Query(default=False)) -> FileResponse:
     _require_completed(analysis_id)
-    pdf_path = build_analysis_pdf(analysis_id)
+    pdf_path = build_analysis_pdf(analysis_id, force_rebuild=rebuild)
     return FileResponse(
         path=str(pdf_path),
         media_type="application/pdf",

@@ -118,11 +118,84 @@ def build_analysis_pdf(analysis_id: str, force_rebuild: bool = False) -> Path:
     story.append(tbl)
     story.append(Spacer(1, 8))
 
+    # Land-Cover Before vs After Distribution
+    lc_before = results.get("land_cover_before") or results.get("land_cover_distribution", {}).get("before", {})
+    lc_after = results.get("land_cover_after") or results.get("land_cover_distribution", {}).get("after", {})
+    if lc_before and lc_after:
+        story.append(Paragraph("Land-Cover Distribution (Before vs After)", h2_style))
+        lc_rows = [["Class", f"{results['start_year']} (km²)", f"{results['start_year']} (%)", f"{results['end_year']} (km²)", f"{results['end_year']} (%)", "Delta (km²)"]]
+        for cls_name in lc_before.keys():
+            b = lc_before.get(cls_name, {})
+            a = lc_after.get(cls_name, {})
+            b_km2 = float(b.get("area_km2", 0.0))
+            a_km2 = float(a.get("area_km2", 0.0))
+            lc_rows.append([
+                cls_name.replace("_", " ").title(),
+                f"{b_km2:.4f}",
+                f"{float(b.get('percentage', 0.0)):.2f}%",
+                f"{a_km2:.4f}",
+                f"{float(a.get('percentage', 0.0)):.2f}%",
+                f"{(a_km2 - b_km2):+.4f}",
+            ])
+        lc_tbl = Table(lc_rows, colWidths=[135, 75, 65, 75, 65, 95])
+        lc_tbl.setStyle(TableStyle([
+            ("BACKGROUND", (0, 0), (-1, 0), EMERALD),
+            ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
+            ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
+            ("GRID", (0, 0), (-1, -1), 0.4, colors.grey),
+            ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.HexColor("#f0fdf4"), colors.white]),
+            ("PADDING", (0, 0), (-1, -1), 4),
+            ("FONTSIZE", (0, 0), (-1, -1), 8.2),
+        ]))
+        story.append(lc_tbl)
+        story.append(Spacer(1, 8))
+
+    # Spectral Indices Summary
+    spec = results.get("spectral_summary", {})
+    if spec:
+        story.append(Paragraph("Spectral Index Diagnostics", h2_style))
+        sp_rows = [["Index", f"{results['start_year']} Mean", f"{results['end_year']} Mean", "Std Dev (Recent)", "Valid Pixels"]]
+        for idx_key in ("ndvi", "ndwi", "ndbi", "mndwi", "bsi"):
+            s = spec.get(idx_key, {})
+            sb = s.get("before", {})
+            sa = s.get("after", {})
+            if sb.get("mean") is None and sa.get("mean") is None:
+                continue
+            sp_rows.append([
+                idx_key.upper(),
+                f"{sb['mean']:.4f}" if sb.get("mean") is not None else "N/A",
+                f"{sa['mean']:.4f}" if sa.get("mean") is not None else "N/A",
+                f"{sa['std']:.4f}" if sa.get("std") is not None else "N/A",
+                str(sa.get("valid_count", 0)),
+            ])
+        if len(sp_rows) > 1:
+            sp_tbl = Table(sp_rows, colWidths=[80, 110, 110, 110, 100])
+            sp_tbl.setStyle(TableStyle([
+                ("BACKGROUND", (0, 0), (-1, 0), NAVY),
+                ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
+                ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
+                ("GRID", (0, 0), (-1, -1), 0.4, colors.grey),
+                ("PADDING", (0, 0), (-1, -1), 4),
+                ("FONTSIZE", (0, 0), (-1, -1), 8.5),
+            ]))
+            story.append(sp_tbl)
+            story.append(Spacer(1, 8))
+
+    # Key Specific Transitions
+    spec_trans = results.get("specific_transitions_km2", {})
+    if spec_trans:
+        nonzero = [(k, v) for k, v in spec_trans.items() if v and v > 0]
+        if nonzero:
+            story.append(Paragraph("Specific Land-Cover Transitions", h2_style))
+            for k, v in nonzero:
+                story.append(Paragraph(f"• <b>{k.replace('_', ' ').title()}:</b> {v:.4f} km² ({v*100:.2f} ha)", body_style))
+            story.append(Spacer(1, 6))
+
     hotspots = hotspots_data.get("hotspots", [])
     if hotspots:
         story.append(Paragraph("Top Environmental Change Hotspots (5×5 Grid)", h2_style))
         hs_rows = [["Rank", "ID", "Center (Lat, Lon)", "Changed km²", "Dominant Change"]]
-        for hs in hotspots[:5]:
+        for hs in hotspots[:8]:
             hs_rows.append([
                 str(hs["rank"]),
                 hs["hotspot_id"],
@@ -140,6 +213,15 @@ def build_analysis_pdf(analysis_id: str, force_rebuild: bool = False) -> Path:
             ("FONTSIZE", (0, 0), (-1, -1), 8.5),
         ]))
         story.append(hs_tbl)
+
+    # Environmental Implications & Recommended Actions
+    env_assess = results.get("environmental_assessment", {})
+    if env_assess:
+        story.append(Paragraph("Environmental Implications & Recommendations", h2_style))
+        for imp in env_assess.get("potential_implications", []):
+            story.append(Paragraph(f"• <b>Implication:</b> {imp}", body_style))
+        for rec in env_assess.get("recommended_investigations", []):
+            story.append(Paragraph(f"• <b>Recommended Action:</b> {rec}", body_style))
 
     story.append(Paragraph("Validation Status", h2_style))
     if validation.get("status") == "completed":

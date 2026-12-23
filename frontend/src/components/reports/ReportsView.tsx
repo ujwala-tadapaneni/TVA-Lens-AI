@@ -402,6 +402,90 @@ export function ReportsView() {
             </div>
           </section>
 
+          {/* Detailed Per-Search Land-Cover & Hotspot Tables */}
+          <section className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+            <div className="overflow-hidden rounded-xl border border-[#203047] bg-[#111C2E]/60 p-4">
+              <h3 className="mb-3 text-xs font-semibold tracking-wider text-[#00E5A0] uppercase">
+                Detailed Land-Cover Class Breakdown
+              </h3>
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs text-slate-300">
+                  <thead className="border-b border-[#203047] text-[10px] tracking-wider text-slate-400 uppercase">
+                    <tr>
+                      <th className="py-1.5 pr-2">Class</th>
+                      <th className="py-1.5 px-2 text-right">Area (km²)</th>
+                      <th className="py-1.5 px-2 text-right">Share (%)</th>
+                      <th className="py-1.5 pl-2 text-right">Net Change</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#203047]/60 font-mono text-[11px]">
+                    {analysis.classDistribution.map((cls) => (
+                      <tr key={cls.key}>
+                        <td className="flex items-center gap-2 py-2 pr-2 font-sans text-slate-200">
+                          <span
+                            className="size-2 shrink-0 rounded-full"
+                            style={{ backgroundColor: cls.color }}
+                          />
+                          {cls.label}
+                        </td>
+                        <td className="py-2 px-2 text-right text-white">
+                          {cls.areaSqKm.toFixed(2)}
+                        </td>
+                        <td className="py-2 px-2 text-right">
+                          {cls.sharePct.toFixed(1)}%
+                        </td>
+                        <td
+                          className={`py-2 pl-2 text-right ${
+                            cls.changePct >= 0 ? "text-red-400" : "text-[#00E5A0]"
+                          }`}
+                        >
+                          {cls.changePct >= 0 ? "+" : ""}
+                          {cls.changePct.toFixed(1)}%
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            <div className="overflow-hidden rounded-xl border border-[#203047] bg-[#111C2E]/60 p-4">
+              <h3 className="mb-3 text-xs font-semibold tracking-wider text-[#00C8FF] uppercase">
+                Detected Change Hotspots ({analysis.hotspots.length})
+              </h3>
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs text-slate-300">
+                  <thead className="border-b border-[#203047] text-[10px] tracking-wider text-slate-400 uppercase">
+                    <tr>
+                      <th className="py-1.5 pr-2">Zone</th>
+                      <th className="py-1.5 px-2">Transition</th>
+                      <th className="py-1.5 px-2 text-right">Area</th>
+                      <th className="py-1.5 pl-2 text-right">Conf.</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#203047]/60 text-[11px]">
+                    {analysis.hotspots.map((hs) => (
+                      <tr key={hs.id}>
+                        <td className="py-2 pr-2 font-medium text-slate-200">
+                          {hs.zoneName}
+                        </td>
+                        <td className="py-2 px-2 text-slate-400">
+                          {hs.transitionType}
+                        </td>
+                        <td className="py-2 px-2 text-right font-mono text-white">
+                          {hs.areaSqKm} km²
+                        </td>
+                        <td className="py-2 pl-2 text-right font-mono text-[#00E5A0]">
+                          {Math.round(hs.confidence * 100)}%
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </section>
+
           {/* Key Findings & Policy Recommendations */}
           <section className="grid grid-cols-1 gap-6 md:grid-cols-2">
             <div className="rounded-xl border border-[#203047] bg-[#111C2E]/70 p-4">

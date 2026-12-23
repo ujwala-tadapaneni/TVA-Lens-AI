@@ -216,9 +216,12 @@ export function generateMockAnalysis(payload: AnalyzeRequestPayload): AnalysisRe
     PRESET_LOCATIONS.find((l) => l.id === payload.locationId) ?? {
       ...PRESET_LOCATIONS[0],
       id: payload.locationId || "custom-aoi",
-      name: payload.locationId === "custom" ? "Custom Drawn AOI" : PRESET_LOCATIONS[0].name,
+      name:
+        payload.locationName ||
+        (payload.locationId === "custom" ? "Custom Drawn AOI" : PRESET_LOCATIONS[0].name),
       latitude: payload.latitude,
       longitude: payload.longitude,
+      zoom: 13,
     };
 
   const startYear = Math.min(payload.startYear, payload.endYear - 1);

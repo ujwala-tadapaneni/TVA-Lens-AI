@@ -134,6 +134,7 @@ export interface AnalysisResult {
 
 export interface AnalyzeRequestPayload {
   locationId: string;
+  locationName?: string;
   latitude: number;
   longitude: number;
   startYear: number;
