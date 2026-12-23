@@ -470,11 +470,16 @@ export function ReportsView() {
                         </td>
                         <td
                           className={`py-2 pl-2 text-right ${
-                            cls.changePct >= 0 ? "text-red-400" : "text-[#00E5A0]"
+                            cls.changePct === null
+                              ? "text-slate-400"
+                              : cls.changePct >= 0
+                                ? "text-red-400"
+                                : "text-[#00E5A0]"
                           }`}
                         >
-                          {cls.changePct >= 0 ? "+" : ""}
-                          {cls.changePct.toFixed(1)}%
+                          {cls.changePct === null
+                            ? "—"
+                            : `${cls.changePct >= 0 ? "+" : ""}${cls.changePct.toFixed(1)}%`}
                         </td>
                       </tr>
                     ))}
@@ -510,7 +515,9 @@ export function ReportsView() {
                           {hs.areaSqKm} km²
                         </td>
                         <td className="py-2 pl-2 text-right font-mono text-[#00E5A0]">
-                          {Math.round(hs.confidence * 100)}%
+                          {hs.confidence === null
+                            ? "—"
+                            : `${Math.round(hs.confidence * 100)}%`}
                         </td>
                       </tr>
                     ))}
