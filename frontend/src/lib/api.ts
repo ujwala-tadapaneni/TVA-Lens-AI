@@ -1,4 +1,5 @@
 import axios from "axios";
+import { formatChangeArea } from "@/lib/utils";
 import { cloud, supabase } from "./supabase";
 import { PRESET_LOCATIONS } from "@/lib/constants";
 import {
@@ -1150,10 +1151,8 @@ export const terraApi = {
       await delay(220);
       return generateMockReport(analysis);
     }
-    const [, validation] = await Promise.all([
-      apiClient.get(`/api/report/${analysis.analysisId}`, { responseType: "blob" }),
-      terraApi.validation(analysis.analysisId),
-    ]);
+    // Generate a PDF only when Download PDF is clicked.
+    const validation = await terraApi.validation(analysis.analysisId);
     const validationAvailable = validation.sampleCount > 0;
     return {
       reportId: `TL-${analysis.analysisId}`,
@@ -1162,7 +1161,9 @@ export const terraApi = {
       generatedAt: new Date().toISOString(),
       executiveSummary: analysis.aiNarrative,
       keyFindings: [
-        `${analysis.metrics.changedAreaSqKm.toFixed(4)} km² of land changed`,
+        (analysis.metrics.confidentAreaSqKm ?? analysis.metrics.validAreaSqKm) === 0
+          ? "Insufficient reliable observations for change detection"
+          : `${formatChangeArea(analysis.metrics.changedAreaSqKm)} of land changed`,
         `${analysis.metrics.urbanExpansionSqKm.toFixed(4)} km² of urban expansion`,
         `${analysis.metrics.vegetationLossSqKm.toFixed(4)} km² of vegetation loss`,
       ],

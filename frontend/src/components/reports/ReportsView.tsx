@@ -3,6 +3,7 @@
 import { formatChangeArea } from "@/lib/utils";
 
 import Image from "next/image";
+import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import { motion } from "framer-motion";
 import {
@@ -36,16 +37,41 @@ import { Separator } from "@/components/ui/separator";
 import { useAnalysisRestore } from "@/hooks/useAnalysisRestore";
 import { terraApi } from "@/lib/api";
 import { useTerraStore } from "@/store/useTerraStore";
-import type { ReportPayload } from "@/types";
+import type { AnalysisResult, ReportPayload } from "@/types";
 
 export function ReportsView() {
   const results = useTerraStore((s) => s.results);
   const { restoring, restoreError, retryRestore } = useAnalysisRestore();
+  if (restoring) {
+    return (
+      <div className="mx-auto max-w-6xl px-4 py-8 sm:px-6 lg:px-8">
+        <SkeletonDashboard />
+      </div>
+    );
+  }
+
+  if (restoreError) {
+    return (
+      <div className="mx-auto max-w-4xl px-4 py-12 sm:px-6 lg:px-8">
+        <ErrorCard message={restoreError} onRetry={retryRestore} />
+      </div>
+    );
+  }
+
+  if (!results.analysisId) {
+    return (
+      <div className="mx-auto max-w-4xl px-4 py-12 text-center text-slate-300">
+        <Link href="/analysis" className="text-[#00E5A0] underline">Run an analysis</Link> to generate a report.
+      </div>
+    );
+  }
+  return <ReportPreview key={results.analysisId} results={results} />;
+}
+
+function ReportPreview({ results }: { results: AnalysisResult }) {
   const [report, setReport] = useState<ReportPayload | null>(null);
-  const [loading, setLoading] = useState(Boolean(results.analysisId));
-  const [error, setError] = useState<string | null>(
-    results.analysisId ? null : "Run an analysis before generating a report."
-  );
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
 
   const loadReport = useCallback(async () => {
     if (!results.analysisId) {
@@ -158,18 +184,10 @@ export function ReportsView() {
     });
   };
 
-  if (restoring || loading) {
+  if (loading) {
     return (
       <div className="mx-auto max-w-6xl px-4 py-8 sm:px-6 lg:px-8">
         <SkeletonDashboard />
-      </div>
-    );
-  }
-
-  if (restoreError) {
-    return (
-      <div className="mx-auto max-w-4xl px-4 py-12 sm:px-6 lg:px-8">
-        <ErrorCard message={restoreError} onRetry={retryRestore} />
       </div>
     );
   }
