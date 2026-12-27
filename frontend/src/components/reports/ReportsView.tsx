@@ -1,5 +1,7 @@
 "use client";
 
+import { formatChangeArea } from "@/lib/utils";
+
 import Image from "next/image";
 import { useCallback, useEffect, useState } from "react";
 import { motion } from "framer-motion";
@@ -296,7 +298,7 @@ export function ReportsView() {
               <div className="rounded-xl border border-[#203047] bg-[#111C2E]/80 p-3">
                 <p className="text-[11px] text-slate-400">Changed Area</p>
                 <p className="mt-1 font-mono text-base font-bold text-[#00C8FF]">
-                  {analysis.metrics.changedAreaSqKm} km²
+                  {formatChangeArea(analysis.metrics.changedAreaSqKm, analysis.metrics.confidentAreaSqKm ?? analysis.metrics.validAreaSqKm)}
                 </p>
               </div>
               <div className="rounded-xl border border-[#203047] bg-[#111C2E]/80 p-3">
@@ -359,16 +361,12 @@ export function ReportsView() {
                 </div>
               </div>
               <div className="overflow-hidden rounded-xl border border-[#203047] bg-[#060B14]">
-                <Image
-                  src={analysis.comparisonAssets.changeOverlayUrl}
-                  alt="AI Change Mask"
-                  width={1200}
-                  height={750}
-                  unoptimized
-                  className="aspect-[16/10] w-full object-contain"
-                />
+                <div className="relative aspect-[16/10]">
+                  <Image src={analysis.comparisonAssets.afterImageUrl} alt="" fill unoptimized className="object-contain" />
+                  <Image src={analysis.comparisonAssets.changeOverlayUrl} alt="Detected changes" fill unoptimized className="object-contain [image-rendering:pixelated]" />
+                </div>
                 <div className="p-2.5 text-xs font-medium text-[#00C8FF]">
-                  AI Change Segmentation Mask
+                  Detected change on the target scene
                 </div>
               </div>
             </div>

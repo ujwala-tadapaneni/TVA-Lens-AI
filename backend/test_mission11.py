@@ -232,6 +232,14 @@ class Mission11ScientificTests(unittest.TestCase):
             self.assertEqual(sub.status_code, 200)
             self.assertEqual(sub.json()["validation_status"], "completed")
             self.assertEqual(sub.json()["evaluated_samples"], 6)
+
+            # A blank replacement must not erase either saved labels or scores.
+            blank = [dict(review, reference_changed="") for review in reviews]
+            rejected = self.client.post(f"/api/validation/{aid}/submit", json={"reviews": blank})
+            self.assertEqual(rejected.status_code, 422)
+            current = self.client.get(f"/api/validation/{aid}/samples").json()["samples"]
+            self.assertEqual(current[0]["reference_changed"], "1")
+            self.assertEqual(self.client.get(f"/api/validation/{aid}").json()["evaluated_samples"], 6)
         finally:
             config.DATA_MODE = orig_mode
 

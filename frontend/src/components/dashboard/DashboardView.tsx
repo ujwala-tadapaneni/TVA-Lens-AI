@@ -1,5 +1,7 @@
 "use client";
 
+import { formatChangeArea } from "@/lib/utils";
+
 import Link from "next/link";
 import { motion } from "framer-motion";
 import {
@@ -129,7 +131,7 @@ export function DashboardView() {
     },
     {
       label: "Changed Area",
-      value: `${formatValue(metrics.changedAreaSqKm)} km²`,
+      value: formatChangeArea(metrics.changedAreaSqKm, metrics.confidentAreaSqKm ?? metrics.validAreaSqKm),
       sub: `${formatPercent(metrics.changedAreaPct)} transformed`,
       icon: Activity,
       color: "text-[#00C8FF]",

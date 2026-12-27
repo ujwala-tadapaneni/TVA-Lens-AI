@@ -112,20 +112,10 @@ function releaseComparisonAssets(result: AnalysisResult) {
   }
 }
 
-function selectionStateUpdate(
-  state: TerraState,
-  selection: AnalysisSelection | null
-): Partial<TerraState> {
-  if (sameAnalysisSelection(state.analysisSelection, selection)) return {};
+function clearResults(state: TerraState): Partial<TerraState> {
   releaseComparisonAssets(state.results);
   persistAnalysisId(null);
   return {
-    analysisSelection: selection,
-    drawnPolygon: selection?.mode === "polygon" ? selection.geometry : null,
-    drawnAreaSqKm:
-      selection?.mode === "polygon"
-        ? Number(selection.areaSqKm.toFixed(2))
-        : null,
     analysisId: "",
     analysisStatus: "idle",
     progress: 0,
@@ -134,6 +124,22 @@ function selectionStateUpdate(
     results: EMPTY_ANALYSIS_RESULT,
     selectedHotspotId: null,
     inspectedPixel: null,
+  };
+}
+
+function selectionStateUpdate(
+  state: TerraState,
+  selection: AnalysisSelection | null
+): Partial<TerraState> {
+  if (sameAnalysisSelection(state.analysisSelection, selection)) return {};
+  return {
+    ...clearResults(state),
+    analysisSelection: selection,
+    drawnPolygon: selection?.mode === "polygon" ? selection.geometry : null,
+    drawnAreaSqKm:
+      selection?.mode === "polygon"
+        ? Number(selection.areaSqKm.toFixed(2))
+        : null,
   };
 }
 
@@ -242,11 +248,12 @@ export const useTerraStore = create<TerraState>((set, get) => ({
     }),
 
   setYears: (startYear, endYear) =>
-    set({
+    set((state) => ({
+      ...(startYear !== state.startYear || endYear !== state.endYear ? clearResults(state) : {}),
       startYear,
       endYear,
       activeTimelineYear: endYear,
-    }),
+    })),
 
   setActiveTimelineYear: (year) => set({ activeTimelineYear: year }),
 
@@ -272,7 +279,10 @@ export const useTerraStore = create<TerraState>((set, get) => ({
         ...selectionStateUpdate(state, selection),
       };
     }),
-  setLatestAvailable: (latestAvailable) => set({ latestAvailable }),
+  setLatestAvailable: (latestAvailable) => set((state) => ({
+    ...(latestAvailable !== state.latestAvailable ? clearResults(state) : {}),
+    latestAvailable,
+  })),
 
   setDrawMode: (drawMode) =>
     set((state) => {
@@ -344,6 +354,11 @@ export const useTerraStore = create<TerraState>((set, get) => ({
     set((state) => ({
       results,
       analysisId: results.analysisId,
+      activeTimelineYear: results.endYear,
+      latestAvailable: results.latestAvailable ?? false,
+      selectedLocation: results.location,
+      inspectedPixel: null,
+      drawMode: "pan",
       analysisSelection: results.analysisSelection,
       drawnPolygon:
         results.analysisSelection?.mode === "polygon"

@@ -213,6 +213,9 @@ def evaluate_reference_csv(
 
     evaluated = tp + tn + fp + fn
     if evaluated == 0:
+        previous = analysis_dir / "validation.json"
+        if previous.exists() and json.loads(previous.read_text(encoding="utf-8")).get("status") == "completed":
+            raise ValueError("No valid labels supplied. Previous validation has been retained.")
         payload = {
             "analysis_id": analysis_id,
             "status": "pending",
@@ -313,9 +316,9 @@ def submit_reviewed_labels(
     writer.writeheader()
     writer.writerows(rows)
     csv_text = buf.getvalue()
+    result = evaluate_reference_csv(analysis_id, csv_text, mode=mode)
     labels_path.write_text(csv_text, encoding="utf-8")
-
-    return evaluate_reference_csv(analysis_id, csv_text, mode=mode)
+    return result
 
 
 def build_blind_review_pdf(analysis_id: str) -> Path:

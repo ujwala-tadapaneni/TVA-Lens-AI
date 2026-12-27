@@ -109,6 +109,7 @@ export interface ChangeHotspot {
 export interface AnalysisSummaryMetrics {
   totalAreaSqKm: number;
   validAreaSqKm?: number | null;
+  confidentAreaSqKm?: number | null;
   validCoveragePct?: number | null;
   unchangedAreaSqKm?: number | null;
   changedAreaSqKm: number;
@@ -155,7 +156,7 @@ export interface AnalysisResult {
   annualTrend: AnnualTrendPoint[];
   transitionMatrix: TransitionMatrixRow[];
   hotspots: ChangeHotspot[];
-  overlays: {
+  overlays?: {
     changePolygons: FeatureCollection<Polygon | MultiPolygon>;
     urbanPolygons: FeatureCollection<Polygon | MultiPolygon>;
     waterPolygons: FeatureCollection<Polygon | MultiPolygon>;
@@ -163,6 +164,7 @@ export interface AnalysisResult {
   };
   aiNarrative: string;
   dataMode?: string;
+  latestAvailable?: boolean;
   limitations?: string[];
   observationDates?: {
     before: string | null;
@@ -186,6 +188,10 @@ export interface AnalysisResult {
     classesBeforeUrl?: string;
     classesAfterUrl?: string;
     changeOverlayUrl: string;
+    urbanExpansionUrl?: string;
+    waterLossUrl?: string;
+    waterGainUrl?: string;
+    ndviDifferenceUrl?: string;
   };
 }
 

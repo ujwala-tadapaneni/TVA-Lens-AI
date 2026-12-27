@@ -117,8 +117,9 @@ export function ValidationView() {
     if (!file || !analysisId) return;
     setUploading(true);
     try {
-      await terraApi.uploadValidationCsv(analysisId, file);
-      toast.success("Reference labels validated and saved");
+      const score = await terraApi.uploadValidationCsv(analysisId, file);
+      if (score.evaluated_samples) toast.success("Reference labels validated and saved");
+      else toast.info("No eligible labels were provided. Validation is still pending.");
       await loadValidation();
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "CSV validation failed");
@@ -163,7 +164,7 @@ export function ValidationView() {
     }
     setSubmittingReview(true);
     try {
-      await terraApi.submitValidationReviews(
+      const score = await terraApi.submitValidationReviews(
         analysisId,
         samples.map((s) => ({
           sample_id: s.sample_id,
@@ -171,7 +172,11 @@ export function ValidationView() {
           review_notes: s.review_notes,
         }))
       );
-      toast.success(`Validation completed on ${labeled.length} reviewed samples`);
+      if (!score.evaluated_samples) {
+        toast.info("No eligible labels were provided. Validation is still pending.");
+        return;
+      }
+      toast.success(`Validation completed on ${score.evaluated_samples} reviewed samples`);
       setReviewOpen(false);
       await loadValidation();
     } catch (err) {
@@ -219,6 +224,11 @@ export function ValidationView() {
 
   const dq = data.dataQuality;
   const activeSample = samples[sampleIdx];
+  const bounds = results.imageBounds;
+  const samplePosition = bounds && activeSample ? {
+    left: 100 * (activeSample.longitude - bounds.west) / (bounds.east - bounds.west) + "%",
+    top: 100 * (bounds.north - activeSample.latitude) / (bounds.north - bounds.south) + "%",
+  } : null;
   const labeledCount = samples.filter((s) => s.reference_changed === "0" || s.reference_changed === "1").length;
 
   return (
@@ -258,9 +268,14 @@ export function ValidationView() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          <p className="w-full text-xs text-slate-400">
+            Check locations against independent evidence. In the CSV, set reference_changed to 1 for change,
+            0 for no change, or leave it blank if unsure.
+          </p>
           <input
             ref={fileInputRef}
             type="file"
+            aria-label="Reviewed CSV"
             accept=".csv,text/csv"
             className="hidden"
             onChange={(e) => void handleUploadCsv(e.target.files?.[0])}
@@ -270,7 +285,7 @@ export function ValidationView() {
             variant="outline"
             size="sm"
             disabled={!analysisId || terraApi.isMockMode()}
-            onClick={() => void terraApi.downloadValidationTemplate(analysisId)}
+            onClick={() => void terraApi.downloadValidationTemplate(analysisId).catch(() => toast.error("Download failed. Please retry."))}
             className="gap-1.5 border-[#203047] bg-[#0B1220] text-xs text-slate-200"
           >
             <Download className="size-3.5" />
@@ -281,7 +296,7 @@ export function ValidationView() {
             variant="outline"
             size="sm"
             disabled={!analysisId || terraApi.isMockMode()}
-            onClick={() => void terraApi.downloadBlindReviewSheet(analysisId)}
+            onClick={() => void terraApi.downloadBlindReviewSheet(analysisId).catch(() => toast.error("Download failed. Please retry."))}
             className="gap-1.5 border-[#203047] bg-[#0B1220] text-xs text-slate-200"
           >
             <FileText className="size-3.5" />
@@ -401,12 +416,18 @@ export function ValidationView() {
                   Before ({obsDates.before_start ?? results.startYear} → {obsDates.before_end ?? ""})
                 </p>
                 {results.comparisonAssets.beforeImageUrl && (
-                  // eslint-disable-next-line @next/next/no-img-element
-                  <img
-                    src={results.comparisonAssets.beforeImageUrl}
-                    alt="Before satellite preview"
-                    className="h-56 w-full rounded-lg border border-[#203047] bg-black object-contain"
-                  />
+                  <div className="relative mx-auto aspect-square w-full max-w-96 overflow-hidden rounded-lg bg-black">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                      src={results.comparisonAssets.beforeImageUrl}
+                      alt="Before satellite preview"
+                      className="size-full"
+                    />
+                    {samplePosition && (
+                      <span aria-label="Review location" role="img" style={samplePosition}
+                        className="pointer-events-none absolute size-4 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-white ring-2 ring-black" />
+                    )}
+                  </div>
                 )}
               </div>
               <div className="space-y-1">
@@ -414,12 +435,18 @@ export function ValidationView() {
                   After ({obsDates.after_start ?? results.endYear} → {obsDates.after_end ?? ""})
                 </p>
                 {results.comparisonAssets.afterImageUrl && (
-                  // eslint-disable-next-line @next/next/no-img-element
-                  <img
-                    src={results.comparisonAssets.afterImageUrl}
-                    alt="After satellite preview"
-                    className="h-56 w-full rounded-lg border border-[#203047] bg-black object-contain"
-                  />
+                  <div className="relative mx-auto aspect-square w-full max-w-96 overflow-hidden rounded-lg bg-black">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                      src={results.comparisonAssets.afterImageUrl}
+                      alt="After satellite preview"
+                      className="size-full"
+                    />
+                    {samplePosition && (
+                      <span aria-label="Review location" role="img" style={samplePosition}
+                        className="pointer-events-none absolute size-4 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-white ring-2 ring-black" />
+                    )}
+                  </div>
                 )}
               </div>
             </div>

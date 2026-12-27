@@ -696,7 +696,7 @@ async def import_validation_labels(request: Request, analysis_id: str, file: Upl
     if len(raw) > MAX_UPLOAD_BYTES:
         raise HTTPException(status_code=422, detail="Uploaded CSV exceeds 5 MB limit")
     try:
-        text = raw.decode("utf-8")
+        text = raw.decode("utf-8-sig")
     except UnicodeDecodeError as exc:
         raise HTTPException(status_code=422, detail="Uploaded file must be UTF-8 encoded CSV") from exc
 

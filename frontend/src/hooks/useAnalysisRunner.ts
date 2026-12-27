@@ -3,6 +3,7 @@
 import { useCallback, useRef } from "react";
 import { toast } from "sonner";
 import { sameAnalysisSelection } from "@/lib/analysisSelection";
+import { formatChangeArea } from "@/lib/utils";
 import { terraApi } from "@/lib/api";
 import { useTerraStore } from "@/store/useTerraStore";
 
@@ -72,7 +73,9 @@ export function useAnalysisRunner() {
       toast.success(
         `Analysis complete for ${result.location.name} (${result.startYear}–${result.endYear})`,
         {
-          description: `${result.metrics.changedAreaSqKm} km² transformation detected across ${result.hotspots.length} hotspots.`,
+          description: (result.metrics.confidentAreaSqKm ?? result.metrics.validAreaSqKm) === 0
+            ? "Insufficient reliable observations for this area."
+            : `${formatChangeArea(result.metrics.changedAreaSqKm)} changed within the selected area.`,
         }
       );
     } catch (err) {

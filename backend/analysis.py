@@ -468,8 +468,8 @@ def _compute_hotspots_5x5(
     tile_div = 5
     step = size // tile_div
     west, south, east, north = bounds["west"], bounds["south"], bounds["east"], bounds["north"]
-    lon_step = (east - west) / tile_div
-    lat_step = (north - south) / tile_div
+    lon_step = (east - west) / size
+    lat_step = (north - south) / size
 
     categories = [
         "urban_expansion",
@@ -483,7 +483,7 @@ def _compute_hotspots_5x5(
     ]
 
     candidates: list[dict[str, Any]] = []
-    changed = masks["changed"]
+    changed = masks["changed"] & selection_mask & valid_mask
     for r in range(tile_div):
         for c in range(tile_div):
             r0 = r * step
@@ -496,16 +496,17 @@ def _compute_hotspots_5x5(
             if tile_total == 0:
                 continue
             tile_valid = int(valid_mask[r0:r1, c0:c1].sum())
-            tile_changed = int(changed[r0:r1, c0:c1].sum())
+            tile_mask = changed[r0:r1, c0:c1]
+            tile_changed = int(tile_mask.sum())
             if tile_valid == 0 or tile_changed == 0:
                 continue
 
             cat_counts = {cat: int(masks[cat][r0:r1, c0:c1].sum()) for cat in categories}
             dominant = max(cat_counts, key=lambda k: cat_counts[k])
-            t_west = round(west + c * lon_step, 6)
-            t_east = round(west + (c + 1) * lon_step, 6)
-            t_north = round(north - r * lat_step, 6)
-            t_south = round(north - (r + 1) * lat_step, 6)
+            t_west = round(west + c0 * lon_step, 6)
+            t_east = round(west + c1 * lon_step, 6)
+            t_north = round(north - r0 * lat_step, 6)
+            t_south = round(north - r1 * lat_step, 6)
             area_km2 = round(tile_changed * pixel_area_km2, 4)
             valid_km2 = round(tile_valid * pixel_area_km2, 4)
             coverage_pct = round((tile_valid / tile_total) * 100.0, 2)
@@ -513,7 +514,7 @@ def _compute_hotspots_5x5(
 
             footprint_parts: list[list[list[list[float]]]] = []
             for local_row in range(r1 - r0):
-                selected_row = tile_selection[local_row]
+                selected_row = tile_mask[local_row]
                 edges = np.diff(
                     np.pad(selected_row.astype(np.int8), (1, 1), constant_values=0)
                 )
@@ -533,13 +534,12 @@ def _compute_hotspots_5x5(
                         [cell_west, cell_south],
                     ]])
 
-            changed_rows, changed_cols = np.nonzero(changed[r0:r1, c0:c1])
-            center_lat = north - (
-                r0 + float(changed_rows.mean()) + 0.5
-            ) * (north - south) / size
-            center_lon = west + (
-                c0 + float(changed_cols.mean()) + 0.5
-            ) * (east - west) / size
+            # The arithmetic centroid can fall in a gap or outside a concave AOI.
+            # Anchor the marker on the nearest measured changed pixel instead.
+            rows, cols = np.nonzero(tile_mask)
+            nearest = np.argmin((rows - rows.mean()) ** 2 + (cols - cols.mean()) ** 2)
+            center_lat = north - (r0 + float(rows[nearest]) + 0.5) * lat_step
+            center_lon = west + (c0 + float(cols[nearest]) + 0.5) * lon_step
             footprint: dict[str, Any]
             if len(footprint_parts) == 1:
                 footprint = {

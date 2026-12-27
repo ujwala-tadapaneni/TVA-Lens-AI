@@ -46,7 +46,8 @@ export function AppHeader() {
   const endYear = useTerraStore((s) => s.endYear);
   const analysisStatus = useTerraStore((s) => s.analysisStatus);
   const analysisId = useTerraStore((s) => s.analysisId);
-  const isMock = terraApi.isMockMode();
+  const dataMode = useTerraStore((s) => s.results.dataMode);
+  const isMock = terraApi.isMockMode() || dataMode === "simulated";
   const routeWithAnalysis = (href: string) =>
     analysisId &&
     (href === "/comparison" ||
@@ -119,8 +120,8 @@ export function AppHeader() {
             {analysisStatus === "processing"
               ? "Inferring"
               : isMock
-                ? "Sim Engine"
-                : "Live API"}
+                ? "Simulated data"
+                : dataMode === "earthengine" ? "Earth Engine" : "API"}
           </Badge>
 
           <Link href="/" className="hidden sm:inline-flex">

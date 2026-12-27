@@ -13,7 +13,7 @@ import numpy as np
 from fastapi.testclient import TestClient
 
 import main
-from analysis import _point_in_selection
+from analysis import _point_in_selection, _compute_hotspots_5x5
 from config import DATA_DIR
 from services.change_detection import compute_full_change_analysis
 from services.spectral_indices import compute_bsi, compute_mndwi, compute_ndbi, compute_ndvi, compute_ndwi
@@ -28,6 +28,22 @@ class FullPipelineOfflineTests(unittest.TestCase):
         main.CLOUD = None
         self.client = TestClient(main.app)
         self.created_ids: list[str] = []
+
+    def test_hotspot_excludes_unchanged_pixels_and_anchors_inside_mask(self):
+        valid = np.ones((17, 17), dtype=bool)
+        changed = np.zeros_like(valid)
+        changed[12, 12] = changed[12, 16] = True
+        change = compute_full_change_analysis(
+            np.ones_like(valid, dtype=int), np.where(changed, 6, 1), valid,
+            ~valid, 0.0001, apply_noise_filter=False)
+        zones = _compute_hotspots_5x5(change["masks"], valid, valid,
+            dict(west=0, south=0, east=17, north=17), 0.0001, 17)
+        self.assertEqual(len(zones), 1)
+        zone = zones[0]
+        self.assertEqual(zone["bounds"]["west"], 12)
+        self.assertEqual(zone["geometry"]["type"], "MultiPolygon")
+        self.assertEqual(len(zone["geometry"]["coordinates"]), 2)
+        self.assertTrue(changed[int(17-zone["center_lat"]), int(zone["center_lon"])])
 
     def tearDown(self) -> None:
         main.CLOUD = self._cloud

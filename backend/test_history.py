@@ -112,6 +112,16 @@ class ArchiveTests(unittest.TestCase):
         blob=client.get("/api/history/"+i+"/archive",headers=self.a).content
         self.assertIn("pixels.npz",zipfile.ZipFile(io.BytesIO(blob)).namelist())
 
+    def test_private_validation_template(self):
+        key, _ = self.run_job()
+        url = f"/api/validation/{key}/template"
+        self.assertEqual(client.get(url).status_code, 401)
+        self.assertEqual(client.get(url, headers=self.b).status_code, 404)
+        shutil.rmtree(main.DATA_DIR / key)
+        template = client.get(url, headers=self.a)
+        self.assertEqual(template.status_code, 200)
+        self.assertIn("reference_changed", template.text.splitlines()[0])
+
     def test_history_filters_and_health(self):
         i,_=self.run_job()
         response=client.get(

@@ -1,5 +1,7 @@
 "use client";
 
+import { formatChangeArea } from "@/lib/utils";
+
 import Link from "next/link";
 import {
   ArrowUpRight,
@@ -25,6 +27,14 @@ export function RightAnalyticsPanel() {
 
   const { metrics, classDistribution, hotspots } = results;
 
+  if (!results.analysisId) {
+    return (
+      <div className="p-5 text-sm leading-relaxed text-slate-400">
+        <h2 className="mb-2 font-semibold text-white">Change summary</h2>
+        Select a radius or draw a polygon, then run an analysis to see measurements and ranked hotspots.
+      </div>
+    );
+  }
   return (
     <div className="flex h-full flex-col gap-4 overflow-y-auto p-4 text-slate-100">
       {/* Header */}
@@ -50,10 +60,10 @@ export function RightAnalyticsPanel() {
         <div className="rounded-xl border border-[#203047] bg-[#111C2E]/85 p-3">
           <span className="text-[11px] text-slate-400">Changed Area</span>
           <p className="mt-1 font-mono text-lg font-bold text-[#00C8FF]">
-            {metrics.changedAreaSqKm} <span className="text-xs font-normal">km²</span>
+            {formatChangeArea(metrics.changedAreaSqKm, metrics.confidentAreaSqKm ?? metrics.validAreaSqKm)}
           </p>
           <span className="text-[10px] text-slate-400">
-            {metrics.changedAreaPct === null ? "Unavailable" : `${metrics.changedAreaPct}%`} of AOI
+            {metrics.changedAreaPct === null ? "Unavailable" : `${metrics.changedAreaPct}%`} of {metrics.confidentAreaSqKm == null ? "valid" : "confidently classified"} area
           </span>
         </div>
 
@@ -66,7 +76,7 @@ export function RightAnalyticsPanel() {
             <span className="text-xs font-normal">km²</span>
           </p>
           <span className="text-[10px] text-slate-400">
-            {metrics.vegetationLossPct === null ? "Unavailable" : `-${metrics.vegetationLossPct}% share`}
+            {metrics.vegetationLossPct === null ? "Unavailable" : `-${metrics.vegetationLossPct.toFixed(2)}% share`}
           </span>
         </div>
 
@@ -79,7 +89,7 @@ export function RightAnalyticsPanel() {
             <span className="text-xs font-normal">km²</span>
           </p>
           <span className="text-[10px] text-slate-400">
-            {metrics.urbanExpansionPct === null ? "Unavailable" : `+${metrics.urbanExpansionPct}% sprawl`}
+            {metrics.urbanExpansionPct === null ? "Unavailable" : `+${metrics.urbanExpansionPct.toFixed(2)}% sprawl`}
           </span>
         </div>
 
@@ -91,7 +101,7 @@ export function RightAnalyticsPanel() {
             -{metrics.waterLossSqKm} <span className="text-xs font-normal">km²</span>
           </p>
           <span className="text-[10px] text-slate-400">
-            {metrics.waterLossPct === null ? "Unavailable" : `-${metrics.waterLossPct}% delta`}
+            {metrics.waterLossPct === null ? "Unavailable" : `-${metrics.waterLossPct.toFixed(2)}% delta`}
           </span>
         </div>
       </div>

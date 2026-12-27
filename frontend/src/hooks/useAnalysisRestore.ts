@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { terraApi } from "@/lib/api";
 import {
   ACTIVE_ANALYSIS_STORAGE_KEY,
@@ -13,6 +13,7 @@ export function useAnalysisRestore() {
   const setAnalysisResults = useTerraStore((state) => state.setAnalysisResults);
   const [restoring, setRestoring] = useState(true);
   const [restoreError, setRestoreError] = useState<string | null>(null);
+  const initialRequest = useRef<string | null>(null);
   const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
@@ -24,9 +25,18 @@ export function useAnalysisRestore() {
     } catch (error) {
       console.error("Unable to read the saved analysis ID.", error);
     }
-    const requestedId = queryId?.trim() || storedId?.trim() || analysisId;
+    // Consume the history deep link once. Otherwise clearing the AOI or
+    // starting a new run can silently restore the old result over the new one.
+    if (queryId) {
+      initialRequest.current = queryId.trim();
+      const url = new URL(window.location.href);
+      url.searchParams.delete("analysisId");
+      window.history.replaceState(window.history.state, "", url);
+    }
+    const requestedId = initialRequest.current || storedId?.trim() || analysisId;
 
     if (!requestedId || (analysisId === requestedId && resultId === requestedId)) {
+      initialRequest.current = null;
       queueMicrotask(() => {
         if (active) {
           setRestoring(false);
@@ -47,7 +57,10 @@ export function useAnalysisRestore() {
     void terraApi
       .results(requestedId)
       .then((result) => {
-        if (active) setAnalysisResults(result);
+        if (active) {
+          initialRequest.current = null;
+          setAnalysisResults(result);
+        }
       })
       .catch((error: unknown) => {
         if (active) {

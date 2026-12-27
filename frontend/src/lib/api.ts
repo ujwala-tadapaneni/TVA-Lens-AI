@@ -163,6 +163,7 @@ type RawBackendResult = {
   };
   generated_at: string;
   source: string;
+  spectral_summary?: { ndvi?: { before?: { mean?: number | null }; after?: { mean?: number | null } } };
   changed_area_km2?: number;
   valid_area_km2?: number;
   vegetation_loss_km2?: number;
@@ -355,7 +356,8 @@ function mapLiveResult(
     "valid_analyzed_area_km2",
     metric("valid_area_km2", raw.valid_area_km2) ?? undefined
   );
-  const changedArea = metric("changed_area_km2", raw.changed_area_km2);
+  const changedM2 = metric("changed_area_m2");
+  const changedArea = changedM2 === null ? metric("changed_area_km2", raw.changed_area_km2) : changedM2 / 1_000_000;
   const vegetationLoss = metric("vegetation_loss_km2", raw.vegetation_loss_km2);
   const vegetationGain = metric("vegetation_gain_km2", raw.vegetation_gain_km2);
   const urbanExpansion = metric("urban_expansion_km2", raw.urban_expansion_km2);
@@ -363,10 +365,13 @@ function mapLiveResult(
   const waterGain = metric("water_gain_km2", raw.water_gain_km2);
   const agricultureLoss = metric("agricultural_loss_km2", raw.agricultural_loss_km2);
   const agricultureGain = metric("agricultural_gain_km2");
-  const changedPct =
-    changedArea !== null && validArea !== null && validArea > 0
-      ? (changedArea / validArea) * 100
-      : null;
+  // New runs use confident pixels. Older archives only record valid coverage.
+  const confidentM2 = metric("confident_area_m2");
+  const confidentArea = confidentM2 === null ? metric("confident_area_km2") : confidentM2 / 1_000_000;
+  const denominator = confidentArea ?? (metric("valid_area_m2") ?? (validArea ?? 0) * 1_000_000) / 1_000_000;
+  const changedPct = changedArea !== null && denominator > 0
+    ? metric("changed_area_pct") ?? Number(((changedArea / denominator) * 100).toFixed(2))
+    : null;
   const layerUrl = (name: string) => {
     const url = layers.layers?.[name]?.url;
     return url ? new URL(url, API_BASE_URL).toString() : "";
@@ -402,7 +407,7 @@ function mapLiveResult(
 
   const changeHotspots = (hotspots.hotspots ?? []).map((hotspot) => ({
     id: hotspot.hotspot_id,
-    zoneName: hotspot.dominant_change,
+    zoneName: hotspot.dominant_change.replaceAll("_", " "),
     coordinates: [hotspot.center_lon, hotspot.center_lat] as [number, number],
     transitionType: hotspot.dominant_change.replaceAll("_", " "),
     ...hotspotClasses(hotspot.dominant_change),
@@ -437,7 +442,7 @@ function mapLiveResult(
       water: areaFor(distribution, "water"),
       agriculture: areaFor(distribution, "crops"),
       barren: areaFor(distribution, "bare") + areaFor(distribution, "snow_and_ice"),
-      ndviMean: null,
+      ndviMean: raw.spectral_summary?.ndvi?.[year === raw.start_year ? "before" : "after"]?.mean ?? null,
       ndbiMean: null,
     };
   };
@@ -470,47 +475,8 @@ function mapLiveResult(
     });
   }
 
-  const hotspotFeatures = (hotspots.hotspots ?? [])
-    .filter((hotspot) => hotspot.geometry?.coordinates)
-    .map((hotspot) => ({
-      type: "Feature" as const,
-      id: hotspot.hotspot_id,
-      properties: {
-        rank: hotspot.rank,
-        severity: hotspot.severity,
-        changedPercent: hotspot.changed_percent ?? null,
-      },
-      geometry: hotspot.geometry as GeoJSON.Polygon | GeoJSON.MultiPolygon,
-    }));
-  const changePolygons: GeoJSON.FeatureCollection<
-    GeoJSON.Polygon | GeoJSON.MultiPolygon
-  > = {
-    type: "FeatureCollection",
-    features: hotspotFeatures,
-  };
-  const urbanPolygons: GeoJSON.FeatureCollection<
-    GeoJSON.Polygon | GeoJSON.MultiPolygon
-  > = {
-    type: "FeatureCollection",
-    features: hotspotFeatures.filter((_, index) => {
-      const hotspot = (hotspots.hotspots ?? [])[index];
-      return Boolean(hotspot && (hotspot.urban_expansion_km2 ?? 0) > 0);
-    }),
-  };
-  const waterPolygons: GeoJSON.FeatureCollection<
-    GeoJSON.Polygon | GeoJSON.MultiPolygon
-  > = {
-    type: "FeatureCollection",
-    features: hotspotFeatures.filter((_, index) => {
-      const hotspot = (hotspots.hotspots ?? [])[index];
-      return Boolean(hotspot && (hotspot.water_loss_km2 ?? 0) > 0);
-    }),
-  };
-  const ndviGrid: GeoJSON.FeatureCollection<GeoJSON.Polygon> = {
-    type: "FeatureCollection",
-    features: [],
-  };
-
+  // Hotspot footprints summarize ranked zones. Only the per-pixel PNGs
+  // represent the complete change mask, including changes outside the top eight.
   const beforeDate =
     metadata.before_period?.start_date ?? raw.before_period?.start_date ?? null;
   const afterDate =
@@ -541,6 +507,7 @@ function mapLiveResult(
     metrics: {
       totalAreaSqKm: totalArea ?? 0,
       validAreaSqKm: validArea,
+      confidentAreaSqKm: confidentArea,
       validCoveragePct: validCoverage,
       unchangedAreaSqKm: metric("unchanged_area_km2"),
       changedAreaSqKm: changedArea ?? 0,
@@ -570,12 +537,7 @@ function mapLiveResult(
     ],
     transitionMatrix,
     hotspots: changeHotspots,
-    overlays: {
-      changePolygons,
-      urbanPolygons,
-      waterPolygons,
-      ndviGrid,
-    },
+    latestAvailable: Boolean(raw.latest_available),
     aiNarrative: raw.summary,
     dataMode: raw.mode,
     limitations: raw.dataset_limitations ?? raw.limitations ?? [],
@@ -586,13 +548,11 @@ function mapLiveResult(
       afterImageUrl: layerUrl("after"),
       ndviBeforeUrl: layerUrl("before_ndvi"),
       ndviAfterUrl: layerUrl("after_ndvi"),
-      ndwiBeforeUrl: layerUrl("before_ndwi"),
-      ndwiAfterUrl: layerUrl("after_ndwi"),
-      ndbiBeforeUrl: layerUrl("before_ndbi"),
-      ndbiAfterUrl: layerUrl("after_ndbi"),
-      classesBeforeUrl: layerUrl("before_classes"),
-      classesAfterUrl: layerUrl("after_classes"),
       changeOverlayUrl: layerUrl("changed"),
+      urbanExpansionUrl: layerUrl("urban_expansion"),
+      waterGainUrl: layerUrl("water_gain"),
+      waterLossUrl: layerUrl("water_loss"),
+      ndviDifferenceUrl: layerUrl("ndvi_difference"),
     },
   };
 }
@@ -616,6 +576,9 @@ async function loadLiveAnalysis(
     metadataResponse.data,
     payload
   );
+  if (!result.comparisonAssets.changeOverlayUrl) {
+    throw new Error("The change mask is missing for this analysis. Run the search again.");
+  }
   if (!result.comparisonAssets.beforeImageUrl || !result.comparisonAssets.afterImageUrl) {
     throw new Error("This analysis does not contain both historical and recent satellite imagery.");
   }
@@ -836,7 +799,7 @@ export const terraApi = {
       version: data.pipeline_version,
       modelLoaded: true,
       gpuAvailable: false,
-      mode: data.mode === "earthengine" ? "live" : "live",
+      mode: data.mode === "earthengine" ? "live" : "mock",
     };
   },
 

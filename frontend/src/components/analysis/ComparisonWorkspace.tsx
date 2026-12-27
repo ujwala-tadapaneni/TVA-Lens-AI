@@ -1,5 +1,7 @@
 "use client";
 
+import { formatChangeArea } from "@/lib/utils";
+
 import Image from "next/image";
 import { useEffect, useRef, useState } from "react";
 import type { KeyboardEvent as ReactKeyboardEvent, PointerEvent as ReactPointerEvent } from "react";
@@ -13,10 +15,6 @@ import {
   SplitSquareHorizontal,
   SplitSquareVertical,
 } from "lucide-react";
-import {
-  ReactCompareSlider,
-  ReactCompareSliderHandle,
-} from "react-compare-slider";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -30,9 +28,11 @@ type SpectralBandMode = "rgb" | "ndvi" | "change";
 
 function ComparisonRasterImage({
   imageUrl,
+  overlay,
   label,
 }: {
   imageUrl: string;
+  overlay?: string;
   label: string;
 }) {
   const [failed, setFailed] = useState(false);
@@ -55,6 +55,11 @@ function ComparisonRasterImage({
         className="bg-black object-contain"
         onError={() => setFailed(true)}
       />
+      {overlay && (
+        <Image src={overlay} alt="Detected changes" fill unoptimized loading="eager"
+          className="pointer-events-none object-contain [image-rendering:pixelated]"
+          onError={() => setFailed(true)} />
+      )}
     </div>
   );
 }
@@ -67,7 +72,6 @@ export function ComparisonWorkspace() {
 
   const [layoutMode, setLayoutMode] = useState<ComparisonLayoutMode>("horizontal");
   const [bandMode, setBandMode] = useState<SpectralBandMode>("rgb");
-  const [sliderKey, setSliderKey] = useState(0);
   const [sliderPosition, setSliderPosition] = useState(50);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const activeSliderPointer = useRef<number | null>(null);
@@ -79,16 +83,14 @@ export function ComparisonWorkspace() {
   const afterImg =
     bandMode === "ndvi"
       ? results.comparisonAssets.ndviAfterUrl
-      : bandMode === "change"
-        ? results.comparisonAssets.changeOverlayUrl
-        : results.comparisonAssets.afterImageUrl;
+      : results.comparisonAssets.afterImageUrl;
+  const overlay = bandMode === "change" ? results.comparisonAssets.changeOverlayUrl : undefined;
   const hasBounds = Boolean(results.imageBounds);
   const observationLabel = (date: string | null | undefined, year: number) =>
     date || String(year);
 
   const handleReset = () => {
     setSliderPosition(50);
-    setSliderKey((k) => k + 1);
   };
 
   const updateSliderPosition = (clientX: number, clientY: number) => {
@@ -107,6 +109,7 @@ export function ComparisonWorkspace() {
   const handleSliderPointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
     if (event.button !== 0) return;
 
+    event.currentTarget.focus({ preventScroll: true });
     activeSliderPointer.current = event.pointerId;
     event.currentTarget.setPointerCapture(event.pointerId);
     updateSliderPosition(event.clientX, event.clientY);
@@ -276,6 +279,7 @@ export function ComparisonWorkspace() {
               type="button"
               variant="ghost"
               size="xs"
+              aria-label="horizontal comparison"
               onClick={() => setLayoutMode("horizontal")}
               className={cn(
                 "gap-1 text-xs",
@@ -291,6 +295,7 @@ export function ComparisonWorkspace() {
               type="button"
               variant="ghost"
               size="xs"
+              aria-label="vertical comparison"
               onClick={() => setLayoutMode("vertical")}
               className={cn(
                 "gap-1 text-xs",
@@ -306,6 +311,7 @@ export function ComparisonWorkspace() {
               type="button"
               variant="ghost"
               size="xs"
+              aria-label="side-by-side comparison"
               onClick={() => setLayoutMode("side-by-side")}
               className={cn(
                 "gap-1 text-xs",
@@ -349,8 +355,8 @@ export function ComparisonWorkspace() {
 
       {/* Viewer Surface */}
       <div
-        ref={sliderContainerRef}
-        className="relative overflow-hidden rounded-2xl border border-[#203047] bg-[#0B1220] p-3 shadow-2xl"
+        ref={containerRef}
+        className="relative overflow-hidden rounded-2xl border border-[#203047] bg-[#0B1220] p-3 shadow-2xl fullscreen:overflow-auto"
       >
         {!hasBounds ? (
           <div className="flex aspect-[16/10] items-center justify-center rounded-xl border border-[#203047] text-sm text-slate-300">
@@ -370,8 +376,8 @@ export function ComparisonWorkspace() {
             </div>
             <div className="relative aspect-[16/10] overflow-hidden rounded-xl border border-[#203047]">
               <ComparisonRasterImage
-                key={afterImg}
-                imageUrl={afterImg}
+                key={overlay || afterImg}
+                imageUrl={afterImg} overlay={overlay}
                 label={`Satellite target ${results.endYear}`}
               />
               <div className="glass-panel absolute top-3 right-3 rounded-lg border-[#00E5A0]/40 px-3 py-1.5 font-mono text-xs font-semibold text-[#00E5A0]">
@@ -381,36 +387,40 @@ export function ComparisonWorkspace() {
           </div>
         ) : (
           <div
-            ref={containerRef}
-            className="relative aspect-[16/10] w-full touch-none overflow-hidden rounded-xl border border-[#203047]"
-            onKeyDownCapture={handleSliderKeyDown}
+            ref={sliderContainerRef}
+            className={cn("relative aspect-[16/10] w-full touch-none overflow-hidden rounded-xl border border-[#203047] focus-visible:outline-cyan-400", layoutMode === "vertical" ? "cursor-row-resize" : "cursor-col-resize", isFullscreen && "h-full")}
+            role="slider"
+            aria-label="Compare images"
+            aria-orientation={layoutMode === "vertical" ? "vertical" : "horizontal"}
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={sliderPosition}
+            tabIndex={0}
+            onKeyDown={handleSliderKeyDown}
             onPointerDown={handleSliderPointerDown}
             onPointerMove={handleSliderPointerMove}
             onPointerUp={handleSliderPointerUp}
             onPointerCancel={handleSliderPointerUp}
           >
-            <ReactCompareSlider
-              key={`${layoutMode}-${bandMode}-${sliderKey}`}
-              defaultPosition={sliderPosition}
-              portrait={layoutMode === "vertical"}
-              onPositionChange={(pos) => setSliderPosition(Math.round(pos))}
-              className="h-full w-full"
-              handle={
-                <ReactCompareSliderHandle className="text-[#00E5A0]" />
-              }
-              itemOne={
-                <ComparisonRasterImage
-                  imageUrl={beforeImg}
-                  label={`Satellite imagery ${results.startYear}`}
-                />
-              }
-              itemTwo={
-                <ComparisonRasterImage
-                  imageUrl={afterImg}
-                  label={`Satellite imagery ${results.endYear}`}
-                />
-              }
-            />
+            <div className="pointer-events-none absolute inset-0 select-none">
+              <ComparisonRasterImage key={overlay || afterImg} imageUrl={afterImg}
+                overlay={overlay} label={`Satellite imagery ${results.endYear}`} />
+              <div className="absolute inset-0 bg-black" style={{
+                clipPath: layoutMode === "vertical"
+                  ? `inset(0 0 ${100 - sliderPosition}% 0)`
+                  : `inset(0 ${100 - sliderPosition}% 0 0)`,
+              }}>
+                <ComparisonRasterImage key={beforeImg} imageUrl={beforeImg}
+                  label={`Satellite imagery ${results.startYear}`} />
+              </div>
+              <div className={cn("absolute bg-white shadow-lg", layoutMode === "vertical"
+                ? "inset-x-0 h-0.5" : "inset-y-0 w-0.5")}
+                style={layoutMode === "vertical" ? { top: sliderPosition + "%" } : { left: sliderPosition + "%" }}>
+                <span className="absolute top-1/2 left-1/2 grid size-9 -translate-x-1/2 -translate-y-1/2 place-items-center rounded-full border border-white bg-[#0B1220] text-lg text-[#00E5A0]">
+                  {layoutMode === "vertical" ? "↕" : "↔"}
+                </span>
+              </div>
+            </div>
 
             {/* Year Badges */}
             <div className="glass-panel pointer-events-none absolute top-3 left-3 z-10 rounded-lg px-3 py-1.5 font-mono text-xs font-semibold text-white">
@@ -445,7 +455,7 @@ export function ComparisonWorkspace() {
           <CardContent className="p-4">
             <p className="text-xs text-slate-400">Detected Net Change</p>
             <p className="mt-1 font-mono text-lg font-bold text-[#00C8FF]">
-              {results.metrics.changedAreaSqKm.toFixed(4)} km² (
+              {formatChangeArea(results.metrics.changedAreaSqKm, results.metrics.confidentAreaSqKm ?? results.metrics.validAreaSqKm)} (
               {results.metrics.changedAreaPct === null
                 ? "Unavailable"
                 : `${results.metrics.changedAreaPct.toFixed(2)}%`}

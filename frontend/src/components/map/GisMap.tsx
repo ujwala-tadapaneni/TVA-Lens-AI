@@ -5,6 +5,7 @@ import * as turf from "@turf/turf";
 import type { Feature, Polygon } from "geojson";
 import {
   AttributionControl,
+  LngLat,
   Map as MapLibreMap,
   Marker,
   Popup,
@@ -12,7 +13,7 @@ import {
   type GeoJSONSource,
   type MapMouseEvent,
   type StyleSpecification,
-  type ImageSource,
+  type ImageSourceSpecification,
   setWorkerUrl,
 } from "maplibre-gl";
 import "maplibre-gl/dist/maplibre-gl.css";
@@ -79,6 +80,16 @@ const BASEMAP_STYLE: StyleSpecification = {
   ],
 };
 
+const RASTERS = [
+  ["beforeImageUrl", "trueColor", "Baseline imagery", "#E2E8F0"],
+  ["afterImageUrl", "trueColor", "Recent imagery", "#E2E8F0"],
+  ["ndviDifferenceUrl", "ndviHeatmap", "NDVI loss / gain", "#16A34A"],
+  ["changeOverlayUrl", "changeMask", "Detected change", "#EF4444"],
+  ["urbanExpansionUrl", "urbanGrowth", "Urban expansion", "#F97316"],
+  ["waterLossUrl", "waterBodies", "Water loss", "#EAB308"],
+  ["waterGainUrl", "waterBodies", "Water gain", "#0EA5E9"],
+] as const;
+
 function hotspotMarkerClass(isSelected: boolean): string {
   return cn(
     "flex size-7 items-center justify-center rounded-full border-2 text-[11px] font-bold shadow-lg transition-colors",
@@ -100,10 +111,7 @@ export function GisMap({ pixelInspectActive, clearTrigger }: GisMapProps) {
 
   const [mapReady, setMapReady] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
-  const [cursorCoords, setCursorCoords] = useState({
-    lat: 17.6868,
-    lng: 83.2185,
-  });
+  const [cursorCoords, setCursorCoords] = useState<{ lat: number; lng: number } | null>(null);
 
   const selectedLocation = useTerraStore((s) => s.selectedLocation);
   const analysisSelection = useTerraStore((s) => s.analysisSelection);
@@ -112,6 +120,13 @@ export function GisMap({ pixelInspectActive, clearTrigger }: GisMapProps) {
   const results = useTerraStore((s) => s.results);
   const analysisId = useTerraStore((s) => s.analysisId);
   const selectedHotspotId = useTerraStore((s) => s.selectedHotspotId);
+  const timelineYear = useTerraStore((s) => s.activeTimelineYear);
+  const showBefore = timelineYear === results.startYear;
+  const visibleRasters = RASTERS.filter(([key, layer]) => {
+    const setting = layers.find((item) => item.id === layer);
+    if (!setting?.visible || !setting.opacity || !results.comparisonAssets[key]) return false;
+    return layer !== "trueColor" || (key === "beforeImageUrl") === showBefore;
+  });
   const mapState = useTerraStore((s) => s.mapState);
 
   const setDrawnPolygon = useTerraStore((s) => s.setDrawnPolygon);
@@ -177,7 +192,9 @@ export function GisMap({ pixelInspectActive, clearTrigger }: GisMapProps) {
       });
     });
 
+    map.on("mouseout", () => setCursorCoords(null));
     map.on("moveend", () => {
+      setCursorCoords(null);
       const center = map.getCenter();
       setMapState({
         latitude: Number(center.lat.toFixed(5)),
@@ -189,6 +206,7 @@ export function GisMap({ pixelInspectActive, clearTrigger }: GisMapProps) {
     });
 
     map.on("click", async (e: MapMouseEvent) => {
+      if ((e.originalEvent.target as Element)?.closest(".maplibregl-marker")) return;
       const state = useTerraStore.getState();
       if (inspectRef.current) {
         if (!state.analysisId) {
@@ -201,7 +219,7 @@ export function GisMap({ pixelInspectActive, clearTrigger }: GisMapProps) {
             e.lngLat.lat,
             e.lngLat.lng
           );
-          setInspectedPixel(pixel);
+          if (useTerraStore.getState().analysisId === state.analysisId) setInspectedPixel(pixel);
         } catch (err) {
           toast.error(
             "Pixel spectral inspection failed",
@@ -239,91 +257,6 @@ export function GisMap({ pixelInspectActive, clearTrigger }: GisMapProps) {
           "line-width": 1.75,
           "line-dasharray": [4, 3],
           "line-opacity": 0.85,
-        },
-      });
-
-      // NDVI Heatmap Grid
-      map.addSource("ndvi-grid", { type: "geojson", data: EMPTY_FC });
-      map.addLayer({
-        id: "ndvi-grid-fill",
-        type: "fill",
-        source: "ndvi-grid",
-        paint: {
-          "fill-color": [
-            "case",
-            ["<", ["get", "ndviDelta"], -0.15],
-            "#EF4444",
-            ["<", ["get", "ndviDelta"], 0],
-            "#F59E0B",
-            "#00E5A0",
-          ],
-          "fill-opacity": 0.45,
-        },
-      });
-
-      // Urban Growth Polygons
-      map.addSource("urban-growth", { type: "geojson", data: EMPTY_FC });
-      map.addLayer({
-        id: "urban-growth-fill",
-        type: "fill",
-        source: "urban-growth",
-        paint: {
-          "fill-color": "#EF4444",
-          "fill-opacity": 0.35,
-        },
-      });
-      map.addLayer({
-        id: "urban-growth-outline",
-        type: "line",
-        source: "urban-growth",
-        paint: {
-          "line-color": "#FCA5A5",
-          "line-width": 1.5,
-          "line-opacity": 0.85,
-        },
-      });
-
-      // Water Bodies
-      map.addSource("water-bodies", { type: "geojson", data: EMPTY_FC });
-      map.addLayer({
-        id: "water-bodies-fill",
-        type: "fill",
-        source: "water-bodies",
-        paint: {
-          "fill-color": "#00C8FF",
-          "fill-opacity": 0.34,
-        },
-      });
-      map.addLayer({
-        id: "water-bodies-outline",
-        type: "line",
-        source: "water-bodies",
-        paint: {
-          "line-color": "#7DD3FC",
-          "line-width": 1.5,
-          "line-opacity": 0.85,
-        },
-      });
-
-      // Change Detection Polygons
-      map.addSource("change-mask", { type: "geojson", data: EMPTY_FC });
-      map.addLayer({
-        id: "change-mask-fill",
-        type: "fill",
-        source: "change-mask",
-        paint: {
-          "fill-color": "#F59E0B",
-          "fill-opacity": 0.4,
-        },
-      });
-      map.addLayer({
-        id: "change-mask-outline",
-        type: "line",
-        source: "change-mask",
-        paint: {
-          "line-color": "#FBBF24",
-          "line-width": 2,
-          "line-opacity": 0.95,
         },
       });
 
@@ -487,183 +420,60 @@ export function GisMap({ pixelInspectActive, clearTrigger }: GisMapProps) {
     setDrawnPolygon(null, null);
   }, [clearTrigger, setDrawnPolygon]);
 
-  // Update GeoJSON data sources & layer visibility/opacity
+  useEffect(() => {
+    const source = mapRef.current?.getSource("aoi-radius") as GeoJSONSource | undefined;
+    if (mapReady) source?.setData(analysisSelection?.geometry ?? EMPTY_FC);
+  }, [analysisSelection, mapReady]);
+
+  // Imagery is georeferenced to the processing grid, never a hotspot box.
+  // Keep source lifetimes independent of opacity, playback and camera movement.
+  useEffect(() => {
+    const map = mapRef.current;
+    const bounds = results.imageBounds;
+    if (!map || !mapReady || !bounds || !results.analysisId) return;
+    const { west, south, east, north } = bounds;
+    const coordinates: ImageSourceSpecification["coordinates"] = [
+      [west, north], [east, north], [east, south], [west, south],
+    ];
+    const ids: string[] = [];
+    for (const [key, layer] of RASTERS) {
+      const url = results.comparisonAssets[key];
+      if (!url) continue;
+      const id = "tva-" + key;
+      map.addSource(id, { type: "image", url, coordinates });
+      map.addLayer({
+        id, type: "raster", source: id,
+        layout: { visibility: "none" },
+        paint: {
+          "raster-fade-duration": 0,
+          "raster-resampling": layer === "trueColor" ? "linear" : "nearest",
+        },
+      }, "aoi-radius-fill");
+      ids.push(id);
+    }
+    return () => {
+      if (mapRef.current !== map) return;
+      for (const id of ids) {
+        if (map.getLayer(id)) map.removeLayer(id);
+        if (map.getSource(id)) map.removeSource(id);
+      }
+    };
+  }, [mapReady, results]);
+
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !mapReady) return;
-
-    const aoiSource = map.getSource("aoi-radius") as GeoJSONSource | undefined;
-    aoiSource?.setData(
-      analysisSelection?.geometry ?? EMPTY_FC
-    );
-
-    let imageBounds: [number, number, number, number] | null = null;
-    if (results.imageBounds) {
-      imageBounds = [
-        results.imageBounds.west,
-        results.imageBounds.south,
-        results.imageBounds.east,
-        results.imageBounds.north,
-      ];
-    } else if (analysisSelection) {
-      imageBounds = turf.bbox(analysisSelection.geometry) as [
-        number,
-        number,
-        number,
-        number,
-      ];
+    for (const [key, layer] of RASTERS) {
+      const id = "tva-" + key;
+      if (!map.getLayer(id)) continue;
+      const setting = layers.find((item) => item.id === layer);
+      const current = layer !== "trueColor" || (key === "beforeImageUrl") === showBefore;
+      map.setLayoutProperty(id, "visibility", setting?.visible && current ? "visible" : "none");
+      map.setPaintProperty(id, "raster-opacity", (setting?.opacity ?? 0) / 100);
     }
-    const imageCoordinates = imageBounds
-      ? ([
-          [imageBounds[0], imageBounds[3]],
-          [imageBounds[2], imageBounds[3]],
-          [imageBounds[2], imageBounds[1]],
-          [imageBounds[0], imageBounds[1]],
-        ] as [[number, number], [number, number], [number, number], [number, number]])
-      : null;
+  }, [layers, mapReady, results, showBefore]);
 
-    if (
-      map.isStyleLoaded() &&
-      imageCoordinates &&
-      /^(https?:|blob:)/.test(results.comparisonAssets.afterImageUrl) &&
-      /^(https?:|blob:)/.test(results.comparisonAssets.changeOverlayUrl)
-    ) {
-      const afterSource = map.getSource("terralens-after");
-      if (afterSource) {
-        (afterSource as ImageSource).updateImage({
-          url: results.comparisonAssets.afterImageUrl,
-          coordinates: imageCoordinates,
-        });
-      } else {
-        map.addSource("terralens-after", {
-          type: "image",
-          url: results.comparisonAssets.afterImageUrl,
-          coordinates: imageCoordinates,
-        });
-      }
-      if (!map.getLayer("terralens-after-layer")) {
-        map.addLayer({
-          id: "terralens-after-layer",
-          type: "raster",
-          source: "terralens-after",
-          paint: { "raster-opacity": 0.0, "raster-fade-duration": 0 },
-        }, "aoi-radius-fill");
-      }
-
-      const changeSourceImage = map.getSource("terralens-change");
-      if (changeSourceImage) {
-        (changeSourceImage as ImageSource).updateImage({
-          url: results.comparisonAssets.changeOverlayUrl,
-          coordinates: imageCoordinates,
-        });
-      } else {
-        map.addSource("terralens-change", {
-          type: "image",
-          url: results.comparisonAssets.changeOverlayUrl,
-          coordinates: imageCoordinates,
-        });
-      }
-      if (!map.getLayer("terralens-change-layer")) {
-        map.addLayer({
-          id: "terralens-change-layer",
-          type: "raster",
-          source: "terralens-change",
-          paint: { "raster-opacity": 0.0, "raster-fade-duration": 0 },
-        }, "aoi-radius-fill");
-      }
-    }
-
-    const changeSource = map.getSource("change-mask") as GeoJSONSource | undefined;
-    changeSource?.setData(results.overlays.changePolygons);
-
-    const ndviSource = map.getSource("ndvi-grid") as GeoJSONSource | undefined;
-    ndviSource?.setData(results.overlays.ndviGrid);
-
-    const urbanSource = map.getSource("urban-growth") as GeoJSONSource | undefined;
-    urbanSource?.setData(results.overlays.urbanPolygons);
-
-    const waterSource = map.getSource("water-bodies") as GeoJSONSource | undefined;
-    waterSource?.setData(results.overlays.waterPolygons);
-
-    const layerMap = new Map(layers.map((l) => [l.id, l]));
-
-    const trueColor = layerMap.get("trueColor");
-    if (map.getLayer("terralens-after-layer") && trueColor) {
-      map.setLayoutProperty(
-        "terralens-after-layer",
-        "visibility",
-        trueColor.visible ? "visible" : "none"
-      );
-      map.setPaintProperty(
-        "terralens-after-layer",
-        "raster-opacity",
-        (trueColor.opacity / 100) * 0.72
-      );
-    }
-
-    const changeLayer = layerMap.get("changeMask");
-    if (map.getLayer("change-mask-fill") && changeLayer) {
-      const vis = changeLayer.visible ? "visible" : "none";
-      map.setLayoutProperty("change-mask-fill", "visibility", vis);
-      map.setLayoutProperty("change-mask-outline", "visibility", vis);
-      map.setPaintProperty(
-        "change-mask-fill",
-        "fill-opacity",
-        (changeLayer.opacity / 100) * 0.55
-      );
-    }
-    if (map.getLayer("terralens-change-layer") && changeLayer) {
-      map.setLayoutProperty(
-        "terralens-change-layer",
-        "visibility",
-        changeLayer.visible ? "visible" : "none"
-      );
-      map.setPaintProperty(
-        "terralens-change-layer",
-        "raster-opacity",
-        (changeLayer.opacity / 100) * 0.72
-      );
-    }
-
-    const ndviLayer = layerMap.get("ndviHeatmap");
-    if (map.getLayer("ndvi-grid-fill") && ndviLayer) {
-      map.setLayoutProperty(
-        "ndvi-grid-fill",
-        "visibility",
-        ndviLayer.visible ? "visible" : "none"
-      );
-      map.setPaintProperty(
-        "ndvi-grid-fill",
-        "fill-opacity",
-        (ndviLayer.opacity / 100) * 0.65
-      );
-    }
-
-    const urbanLayer = layerMap.get("urbanGrowth");
-    if (map.getLayer("urban-growth-fill") && urbanLayer) {
-      const vis = urbanLayer.visible ? "visible" : "none";
-      map.setLayoutProperty("urban-growth-fill", "visibility", vis);
-      map.setLayoutProperty("urban-growth-outline", "visibility", vis);
-      map.setPaintProperty(
-        "urban-growth-fill",
-        "fill-opacity",
-        (urbanLayer.opacity / 100) * 0.5
-      );
-    }
-
-    const waterLayer = layerMap.get("waterBodies");
-    if (map.getLayer("water-bodies-fill") && waterLayer) {
-      const vis = waterLayer.visible ? "visible" : "none";
-      map.setLayoutProperty("water-bodies-fill", "visibility", vis);
-      map.setLayoutProperty("water-bodies-outline", "visibility", vis);
-      map.setPaintProperty(
-        "water-bodies-fill",
-        "fill-opacity",
-        (waterLayer.opacity / 100) * 0.5
-      );
-    }
-  }, [analysisSelection, layers, mapReady, results]);
-
+  const markerSettings = layers.find((l) => l.id === "hotspots");
   // Hotspot markers
   useEffect(() => {
     const map = mapRef.current;
@@ -673,19 +483,21 @@ export function GisMap({ pixelInspectActive, clearTrigger }: GisMapProps) {
     markersRef.current = [];
     hotspotElementsRef.current.clear();
 
-    const hotspotLayer = layers.find((l) => l.id === "hotspots");
-    if (!hotspotLayer?.visible) return;
+    if (!markerSettings?.visible || !markerSettings.opacity) return;
 
     results.hotspots.forEach((hs, index) => {
       const el = document.createElement("button");
       el.type = "button";
-      el.setAttribute("aria-label", hs.zoneName);
+      // MapLibre owns the wrapper's positioning classes and transform.
+      const wrapper = document.createElement("div");
+      wrapper.style.opacity = String(markerSettings.opacity / 100);
+      wrapper.append(el);
+      el.setAttribute("aria-label", "Hotspot " + (index + 1) + ": " + hs.zoneName);
       el.className = hotspotMarkerClass(false);
       el.textContent = String(index + 1);
       hotspotElementsRef.current.set(hs.id, el);
 
-      el.addEventListener("click", (evt) => {
-        evt.stopPropagation();
+      el.addEventListener("click", () => {
         setSelectedHotspotId(hs.id);
         map.easeTo({
           center: hs.coordinates,
@@ -713,20 +525,35 @@ export function GisMap({ pixelInspectActive, clearTrigger }: GisMapProps) {
         popupContent
       );
 
-      const marker = new Marker({ element: el })
+      const marker = new Marker({ element: wrapper })
         .setLngLat(hs.coordinates)
         .setPopup(popup)
         .addTo(map);
 
       markersRef.current.push(marker);
     });
-  }, [layers, mapReady, results.hotspots, setSelectedHotspotId]);
+  }, [markerSettings, mapReady, results.hotspots, setSelectedHotspotId]);
 
   useEffect(() => {
     hotspotElementsRef.current.forEach((element, hotspotId) => {
       element.className = hotspotMarkerClass(hotspotId === selectedHotspotId);
     });
-  }, [selectedHotspotId]);
+  }, [selectedHotspotId, markerSettings, mapReady, results.hotspots]);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !mapReady) return;
+    // Sidebar actions request a camera move. A moveend event just records it.
+    return useTerraStore.subscribe((state, previous) => {
+      if (state.mapState === previous.mapState || !state.selectedHotspotId) return;
+      const { latitude, longitude, zoom } = state.mapState;
+      const target = state.results.hotspots.find((h) => h.id === state.selectedHotspotId);
+      if (target && target.coordinates[0] === longitude && target.coordinates[1] === latitude &&
+          map.getCenter().distanceTo(new LngLat(longitude, latitude)) > 1) {
+        map.easeTo({ center: [longitude, latitude], zoom: Math.max(map.getZoom(), zoom), duration: 550 });
+      }
+    });
+  }, [mapReady]);
 
   const toggleFullscreen = async () => {
     if (!containerRef.current) return;
@@ -851,40 +678,29 @@ export function GisMap({ pixelInspectActive, clearTrigger }: GisMapProps) {
         </div>
       )}
 
-      {/* Legend Card (Bottom Right of Map) */}
-      <div className="glass-panel absolute right-3 bottom-12 z-10 hidden w-52 rounded-xl p-3 text-[11px] sm:block">
-        <div className="mb-2 flex items-center justify-between font-semibold text-slate-200">
-          <span>Overlay Legend</span>
-          <span className="font-mono text-[10px] text-slate-400">{analysisId}</span>
-        </div>
-        <div className="space-y-1.5">
-          <div className="flex items-center gap-2 text-slate-300">
-            <span className="size-2.5 rounded-sm bg-[#F59E0B]" />
-            <span>Detected Change Mask</span>
+      {analysisId && visibleRasters.length > 0 && (
+        <details open className="glass-panel absolute right-3 bottom-12 z-10 max-w-[60%] rounded-xl px-3 py-2 text-[11px] text-slate-200">
+          <summary className="cursor-pointer font-semibold">Map layers</summary>
+          <div className="mt-2 space-y-1">
+            {visibleRasters.map(([key, layer, label, color]) => (
+              <div key={key} className="flex items-center gap-2">
+                <span className="size-2.5 rounded-sm" style={{ background: layer === "ndviHeatmap" ? "linear-gradient(90deg,#dc2626,white,#16a34a)" : color }} />
+                {label}{layer === "trueColor" ? " · " + (showBefore ? results.startYear : results.endYear) : ""}
+              </div>
+            ))}
+            <div className="flex items-center gap-2"><span className="w-3 border-t border-dashed border-cyan-400" />Selected area</div>
           </div>
-          <div className="flex items-center gap-2 text-slate-300">
-            <span className="size-2.5 rounded-sm bg-red-500" />
-            <span>Urban Expansion</span>
-          </div>
-          <div className="flex items-center gap-2 text-slate-300">
-            <span className="size-2.5 rounded-sm bg-[#00C8FF]" />
-            <span>Surface Water / Estuary</span>
-          </div>
-          <div className="flex items-center gap-2 text-slate-300">
-            <span className="size-2.5 rounded-sm bg-[#00E5A0]" />
-            <span>Drawn AOI / Canopy Gain</span>
-          </div>
-        </div>
-      </div>
+        </details>
+      )}
 
       {/* Live Coordinate & Zoom Telemetry Bar */}
       <div className="glass-panel absolute right-3 bottom-3 z-10 flex items-center gap-3 rounded-lg px-3 py-1.5 font-mono text-[11px] text-slate-300">
         <span>
-          LAT <strong className="text-white">{cursorCoords.lat.toFixed(4)}°</strong>
+          LAT <strong className="text-white">{(cursorCoords?.lat ?? mapState.latitude).toFixed(4)}°</strong>
         </span>
         <span className="text-slate-600">|</span>
         <span>
-          LNG <strong className="text-white">{cursorCoords.lng.toFixed(4)}°</strong>
+          LNG <strong className="text-white">{(cursorCoords?.lng ?? mapState.longitude).toFixed(4)}°</strong>
         </span>
         <span className="hidden text-slate-600 sm:inline">|</span>
         <span className="hidden sm:inline">
