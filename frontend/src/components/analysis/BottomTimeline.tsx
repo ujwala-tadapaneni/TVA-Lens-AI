@@ -31,12 +31,13 @@ export function BottomTimeline() {
   }, [playing, years.length]);
 
   return (
-    <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[#203047] bg-[#0B1220]/95 px-4 py-2.5">
+    <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[#203047] bg-[#0B1220]/95 py-2.5 pl-4 pr-24 sm:pr-48">
       <div className="flex items-center gap-3">
         <Button
           type="button"
           variant="outline"
           size="icon-sm"
+          disabled={years.length < 2}
           onClick={() => setPlaying(!playing)}
           aria-label={playing ? "Pause temporal playback" : "Play temporal playback"}
           className="border-[#203047] bg-[#060B14] text-[#00E5A0] hover:border-[#00E5A0]/50"
@@ -80,17 +81,17 @@ export function BottomTimeline() {
 
       {/* Epoch Telemetry */}
       {currentPoint && (
-        <div className="hidden items-center gap-4 font-mono text-[11px] md:flex">
+        <div className="hidden items-center gap-4 font-mono text-[11px] lg:flex">
           <span className="text-slate-400">
-            VEG <strong className="text-[#00E5A0]">{currentPoint.vegetation} km²</strong>
+            VEG <strong className="text-[#00E5A0]">{currentPoint.vegetation.toFixed(4)} km²</strong>
           </span>
           <span className="text-slate-400">
-            URBAN <strong className="text-red-400">{currentPoint.urban} km²</strong>
+            URBAN <strong className="text-red-400">{currentPoint.urban.toFixed(4)} km²</strong>
           </span>
           <span className="text-slate-400">
             MEAN NDVI{" "}
             <strong className="text-[#00C8FF]">
-              {currentPoint.ndviMean ?? "Unavailable"}
+              {currentPoint.ndviMean?.toFixed(3) ?? "Unavailable"}
             </strong>
           </span>
         </div>
