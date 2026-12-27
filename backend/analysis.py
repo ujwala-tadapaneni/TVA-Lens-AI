@@ -30,6 +30,7 @@ from config import (
     PIPELINE_VERSION,
 )
 from models import AnalyzeRequest
+from services.earth_engine_service import EarthEngineUnavailable
 from services.change_detection import (
     DW_CLASS_COLORS,
     assess_pixel_evidence,
@@ -1053,6 +1054,7 @@ def run_analysis(analysis_id: str, req: AnalyzeRequest, mode: str | None = None)
             "progress": 100,
             "mode": active_mode,
             "error": str(exc),
+            "error_code": exc.category if isinstance(exc, EarthEngineUnavailable) else "analysis_failed",
         })
 
 

@@ -14,7 +14,7 @@ from fastapi.testclient import TestClient
 q=dict(location="Madhurawada",latitude=17.82,longitude=83.35,radius_km=1,start_year=2019,end_year=2025)
 import main
 client=TestClient(main.app)
-from supabase_history import History, TABLE, BUCKET
+from supabase_history import History, TABLE, BUCKET, timestamp
 
 class ArchiveTests(unittest.TestCase):
     def setUp(self):
@@ -58,6 +58,8 @@ class ArchiveTests(unittest.TestCase):
             matches=[r for k,r in self.rows.items() if "eq."+r["owner_id"]==params["owner_id"]
                     and "eq."+k==params.get("analysis_id","eq."+k)]
             if req.method=="PATCH":
+                if "status" in params:
+                    matches = [r for r in matches if "eq." + r["status"] == params["status"]]
                 for row in matches:
                     row.update(json.loads(req.content))
             start=int(params.get("offset",0))
@@ -180,11 +182,43 @@ class ArchiveTests(unittest.TestCase):
         shutil.rmtree(main.DATA_DIR/i)
         self.assertEqual(client.get("/api/timeline/"+i,headers=self.a).json(),r.json())
 
+    def test_earth_engine_denial_is_preserved_without_provider_details(self):
+        denied = {"connected": False, "error": {"category": "permission_denied", "message": "private upstream text"}}
+        with patch.object(main.config, "DATA_MODE", "earthengine"), patch.object(
+            main.ee_service, "check_earth_engine_access", return_value=denied
+        ), self.assertLogs(level="ERROR"):
+            i, status = self.run_job()
+        self.assertEqual(status, "failed")
+        self.assertFalse(self.objects)
+        message = self.rows[i]["error_message"]
+        self.assertIn("Earth Engine", message)
+        self.assertNotIn("private upstream text", message)
+        self.assertEqual(client.get("/api/status/" + i, headers=self.a).json()["error"], message)
+
+    def test_poll_during_worker_handoff(self):
+        key = uuid.uuid4().hex
+        owner = self.sessions[self.a["Authorization"]]
+        main.CLOUD.create(owner, key, q, "earthengine")
+        self.rows[key]["created_at"] = timestamp()
+        url = "/api/status/" + key
+        self.assertEqual(client.get(url, headers=self.a).json()["status"], "processing")
+        self.assertEqual(self.rows[key]["status"], "processing")
+        self.rows[key]["status"] = "completed"
+        main.CLOUD.failed(owner, key)
+        self.assertEqual(client.get(url, headers=self.a).json()["status"], "completed")
+
+    def test_abandoned_job_expires(self):
+        key = uuid.uuid4().hex
+        main.CLOUD.create(self.sessions[self.a["Authorization"]], key, q, "earthengine")
+        self.rows[key]["created_at"] = "2000-01-01T00:00:00+00:00"
+        self.assertEqual(client.get("/api/status/" + key, headers=self.a).json()["status"], "failed")
+
     def test_partial_upload(self):
         self.fail_zip=True
         with self.assertLogs(level="ERROR"):
             i,status=self.run_job()
         self.assertEqual(status,"failed")
+        self.assertIn("could not be generated or saved", self.rows[i]["error_message"])
         self.assertEqual(len(self.objects),1)
         self.assertEqual(client.get("/api/report/"+i,headers=self.a).status_code,409)
         self.assertEqual(client.get("/api/results/"+i,headers=self.a).status_code,409)

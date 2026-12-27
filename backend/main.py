@@ -9,6 +9,7 @@ import re
 import threading
 import time
 import uuid
+from datetime import datetime, timedelta, timezone
 import httpx
 from pathlib import Path
 from typing import Any
@@ -122,27 +123,39 @@ def save_snapshot(owner: str, analysis_id: str) -> None:
     CLOUD.finish(owner, folder, pdf, get_validation(analysis_id))
 
 
+def _public_failure(code: str | None) -> str:
+    # Never copy untrusted upstream exceptions into Supabase or polling responses.
+    if code == "snapshot_failed":
+        return "Analysis completed, but the report could not be generated or saved. Retry this search."
+    return ee_service.EarthEngineUnavailable.messages.get(code, "Analysis failed. Retry this search.")
+
+
 def _background_runner(analysis_id: str, req: AnalyzeRequest, mode: str, owner: str | None) -> None:
+    failure = "Analysis failed. Retry this search."
+    code = "analysis_failed"
     try:
         logger.info("Starting %s analysis %s", mode, analysis_id)
         run_analysis(analysis_id, req, mode=mode)
         if CLOUD:
-            st = _load_status(DATA_DIR / analysis_id)
-            if st["status"] != "completed":
-                raise RuntimeError(st.get("error") or "Analysis failed")
+            result = _load_status(DATA_DIR / analysis_id)
+            if result["status"] != "completed":
+                code = result.get("error_code", code)
+                failure = _public_failure(code)
+                raise RuntimeError(failure)
+            code = "snapshot_failed"
+            failure = _public_failure(code)
             save_snapshot(owner, analysis_id)
         logger.info("Finished %s analysis %s", mode, analysis_id)
     except Exception as exc:
         if not CLOUD:
             raise
-        reason = str(exc).strip()[:240] or "Processing or cloud storage failed."
-        logger.exception("Could not finish or store analysis %s: %s", analysis_id, reason)
+        logger.error("Analysis %s failed. %s", analysis_id, failure)
         write_status(DATA_DIR / analysis_id, {
             "analysis_id": analysis_id, "status": "failed", "mode": mode,
-            "progress": 100, "stage": "Failed", "error": reason,
+            "progress": 100, "stage": "Failed", "error": failure, "error_code": code,
         })
         try:
-            CLOUD.failed(owner, analysis_id, reason)
+            CLOUD.failed(owner, analysis_id, failure)
         except HTTPException:
             logger.error("Could not update remote status for %s", analysis_id)
     finally:
@@ -494,12 +507,23 @@ def get_status(request: Request, analysis_id: str) -> dict[str, Any]:
             status_path = local_dir / "status.json"
             local = _load_status(local_dir) if status_path.exists() else None
             if not active:
-                if local and local.get("status") == "completed":
+                # During a rolling deploy, the previous worker can still be saving
+                # a job. Allow the frontend's 12-minute polling window to elapse.
+                created = datetime.fromisoformat(row["created_at"].replace("Z", "+00:00"))
+                if not local and datetime.now(timezone.utc) - created < timedelta(minutes=12):
+                    return {"analysis_id": analysis_id, "mode": row["mode"], "status": "processing",
+                            "stage": "Waiting for analysis results", "progress": 0, "error": None}
+                row = CLOUD.find(request.state.owner, analysis_id)
+                if row["status"] != "processing":
+                    state = row["status"]
+                elif local and local.get("status") == "completed":
                     try:
                         save_snapshot(request.state.owner, analysis_id)
                     except Exception:
                         logger.error("Could not recover completed analysis %s", analysis_id)
-                        CLOUD.failed(request.state.owner, analysis_id)
+                        CLOUD.failed(request.state.owner, analysis_id, _public_failure("snapshot_failed"))
+                elif local and local.get("status") == "failed":
+                    CLOUD.failed(request.state.owner, analysis_id, _public_failure(local.get("error_code")))
                 else:
                     CLOUD.failed(request.state.owner, analysis_id)
                     if local_dir.exists():
@@ -511,12 +535,15 @@ def get_status(request: Request, analysis_id: str) -> dict[str, Any]:
                             "stage": "Failed",
                             "error": "The interrupted analysis can be retried.",
                         })
-                row = CLOUD.find(request.state.owner, analysis_id)
-                state = row["status"]
+                if state == "processing":
+                    row = CLOUD.find(request.state.owner, analysis_id)
+                    state = row["status"]
         if state == "processing" and (DATA_DIR / analysis_id / "status.json").exists():
             local = _load_status(DATA_DIR / analysis_id)
-            if local["status"] in ("processing", "failed"):
+            if local["status"] == "processing":
                 return local
+            if local["status"] == "failed":
+                return {**local, "error": _public_failure(local.get("error_code"))}
         return {"analysis_id": analysis_id, "mode": row["mode"], "status": state,
                 "progress": 98 if state == "processing" else 100,
                 "stage": "Saving analysis" if state == "processing" else state.title(),
