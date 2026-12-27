@@ -77,6 +77,7 @@ SUPABASE_URL = os.getenv("SUPABASE_URL", "").strip()
 SUPABASE_PUBLISHABLE_KEY = os.getenv("SUPABASE_PUBLISHABLE_KEY", "").strip()
 SUPABASE_SECRET_KEY = os.getenv("SUPABASE_SECRET_KEY", "").strip()
 SUPABASE_SERVICE_ROLE_KEY = os.getenv("SUPABASE_SERVICE_ROLE_KEY", "").strip()
+AUTH_SECRET = os.getenv("AUTH_SECRET", "").strip()
 AWS_REGION = os.getenv("AWS_REGION", "ap-south-1").strip()
 AWS_S3_BUCKET = os.getenv("AWS_S3_BUCKET", "").strip()
 STORAGE_MODE = os.getenv("STORAGE_MODE", "local").strip().lower() or "local"

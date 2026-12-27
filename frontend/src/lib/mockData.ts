@@ -226,9 +226,10 @@ export function generateMockAnalysis(payload: AnalyzeRequestPayload): AnalysisRe
   const location = {
     ...PRESET_LOCATIONS[0],
     id: payload.locationId || "custom-aoi",
-    name: payload.aoiGeoJson ? "Polygon AOI" : "Radius AOI",
+    name: payload.locationName || (payload.aoiGeoJson ? "Polygon AOI" : "Radius AOI"),
     latitude: payload.latitude,
     longitude: payload.longitude,
+    zoom: 13,
   };
 
   const startYear = Math.min(payload.startYear, payload.endYear - 1);
