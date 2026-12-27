@@ -33,6 +33,9 @@ import type {
 const USE_MOCK = process.env.NEXT_PUBLIC_USE_MOCK === "true";
 
 function resolveApiBaseUrl(): string {
+  if (process.env.TVA_PROXY_ENABLED === "1" && typeof window !== "undefined") {
+    return window.location.origin;
+  }
   const configured = (process.env.NEXT_PUBLIC_API_URL || "").trim().replace(/\/$/, "");
   const fallback = "http://localhost:8000";
   const url = configured || fallback;
@@ -53,7 +56,7 @@ const API_BASE_URL = resolveApiBaseUrl();
 
 const apiClient = axios.create({
   baseURL: API_BASE_URL,
-  timeout: 15000,
+  timeout: 45000,
   headers: {
     "Content-Type": "application/json",
   },
@@ -83,9 +86,29 @@ apiClient.interceptors.request.use(async (config) => {
 
 apiClient.interceptors.response.use(
   (response) => response,
-  (error: unknown) => {
+  async (error: unknown) => {
     if (axios.isAxiosError(error)) {
       const status = error.response?.status;
+      const request = error.config;
+      const transient = status === 502 || status === 504 ||
+        (status === 503 && !error.response?.data?.detail) ||
+        (!error.response && ["ERR_NETWORK", "ECONNABORTED", "ETIMEDOUT"].includes(error.code ?? ""));
+      // Only replay reads. A lost POST response may already have created a job.
+      if (transient && request?.method === "get") {
+        const retry = request as typeof request & { readRetries?: number };
+        const attempts = retry.readRetries ?? 0;
+        if (attempts < 2 && !retry.signal?.aborted) {
+          retry.readRetries = attempts + 1;
+          await delay(1000 * 2 ** attempts);
+          return apiClient.request(retry);
+        }
+      }
+      if (transient) {
+        const message = request?.url === "/api/analyze"
+          ? "The connection dropped while submitting. Check History before retrying to avoid a duplicate search."
+          : "The analysis server is taking too long to respond. Check your connection and try again.";
+        throw new Error(message);
+      }
       if (status === 401) {
         return Promise.reject(new Error("Your sign-in session expired. Sign in again."));
       }
@@ -862,6 +885,18 @@ export const terraApi = {
       const result = generateMockAnalysis(payload);
       mockAnalysisCache.set(result.analysisId, result);
       return { analysisId: result.analysisId, result };
+    }
+    // Wake the service using a safe read before sending the one-time POST.
+    if (process.env.TVA_PROXY_ENABLED === "1") {
+      onStatus?.({ analysisId: "", status: "processing", progress: 0,
+        stage: "Connecting to the analysis server", etaSeconds: 60 });
+      const ready = await apiClient.get<{ status: string }>("/healthz", {
+        timeout: 65000,
+        params: { t: Date.now() },
+      });
+      if (ready.data?.status !== "running") {
+        throw new Error("The analysis server is still starting. Try again shortly.");
+      }
     }
     const geometry = payload.aoiGeoJson?.geometry ?? null;
     const { data: accepted } = await apiClient.post<{ analysis_id: string; status: string }>(
