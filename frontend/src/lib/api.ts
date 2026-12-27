@@ -705,6 +705,81 @@ export const terraApi = {
     window.setTimeout(() => URL.revokeObjectURL(link.href), 30000);
   },
 
+  async downloadValidationTemplate(id: string) {
+    const { data } = await apiClient.get<Blob>(
+      `/api/validation/${encodeURIComponent(id)}/template`,
+      { responseType: "blob" }
+    );
+    const link = document.createElement("a");
+    link.download = `terralens-labels-${id}.csv`;
+    link.href = URL.createObjectURL(data);
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    window.setTimeout(() => URL.revokeObjectURL(link.href), 30000);
+  },
+
+  async downloadBlindReviewSheet(id: string) {
+    const { data } = await apiClient.get<Blob>(
+      `/api/validation/${encodeURIComponent(id)}/sheet`,
+      { responseType: "blob", timeout: 120000 }
+    );
+    const link = document.createElement("a");
+    link.download = `terralens-blind-review-${id}.pdf`;
+    link.href = URL.createObjectURL(data);
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    window.setTimeout(() => URL.revokeObjectURL(link.href), 30000);
+  },
+
+  async uploadValidationCsv(id: string, file: File) {
+    const formData = new FormData();
+    formData.append("file", file);
+    // Let the browser/Axios set multipart/form-data with its boundary automatically.
+    const { data } = await apiClient.post(
+      `/api/validation/${encodeURIComponent(id)}/import`,
+      formData,
+      { headers: { "Content-Type": undefined }, timeout: 120000 }
+    );
+    return data;
+  },
+
+  async validationSamples(id: string): Promise<{
+    analysis_id: string;
+    count: number;
+    observation_dates: {
+      before_start?: string | null;
+      before_end?: string | null;
+      after_start?: string | null;
+      after_end?: string | null;
+    };
+    samples: Array<{
+      sample_id: string;
+      row: number | null;
+      column: number | null;
+      longitude: number;
+      latitude: number;
+      reference_changed: string;
+      review_notes: string;
+    }>;
+  }> {
+    const { data } = await apiClient.get(`/api/validation/${encodeURIComponent(id)}/samples`);
+    return data;
+  },
+
+  async submitValidationReviews(
+    id: string,
+    reviews: Array<{ sample_id: string; reference_changed: string; review_notes: string }>
+  ) {
+    const { data } = await apiClient.post(
+      `/api/validation/${encodeURIComponent(id)}/submit`,
+      { reviews },
+      { timeout: 120000 }
+    );
+    return data;
+  },
+
   async downloadCsv(id: string) {
     const { data } = await apiClient.get<Blob>(
       `/api/export/${encodeURIComponent(id)}/csv`,
@@ -976,11 +1051,14 @@ export const terraApi = {
       mode?: string;
       message?: string;
       evaluated_samples?: number;
-      accuracy?: number;
-      precision?: number;
-      recall?: number;
-      f1_score?: number;
-      iou?: number;
+      skipped_samples?: number;
+      reference_coverage_pct?: number | null;
+      data_quality?: ValidationMetrics["dataQuality"];
+      accuracy?: number | null;
+      precision?: number | null;
+      recall?: number | null;
+      f1_score?: number | null;
+      iou?: number | null;
       confusion_matrix?: {
         ref_unchanged?: {
           pred_unchanged?: number;
@@ -995,7 +1073,7 @@ export const terraApi = {
     }>(`/api/validation/${analysisId}`);
     const completed =
       data.status === "completed" || data.validation_status === "completed";
-    const toPercent = (value: number | undefined) =>
+    const toPercent = (value: number | null | undefined) =>
       completed && typeof value === "number"
         ? Number((value * 100).toFixed(2))
         : null;
@@ -1013,6 +1091,9 @@ export const terraApi = {
         ? "Uploaded reference labels"
         : "No reference labels submitted",
       sampleCount: data.evaluated_samples ?? 0,
+      skippedCount: data.skipped_samples ?? 0,
+      referenceCoveragePct: data.reference_coverage_pct ?? null,
+      dataQuality: data.data_quality ?? null,
       accuracy: toPercent(data.accuracy),
       precision: toPercent(data.precision),
       recall: toPercent(data.recall),

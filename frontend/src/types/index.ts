@@ -225,9 +225,40 @@ export interface PixelInspectionResult {
   zoneLabel: string;
 }
 
+export interface DataQualityChecks {
+  status: "good" | "limited" | "insufficient_data" | string;
+  valid_coverage_pct?: number | null;
+  uncertain_pct?: number | null;
+  mean_confidence_before?: number | null;
+  mean_confidence_after?: number | null;
+  mean_s2_obs_before?: number | null;
+  mean_s2_obs_after?: number | null;
+  mean_dw_obs_before?: number | null;
+  mean_dw_obs_after?: number | null;
+  alignment_ok?: boolean;
+  area_invariants_ok?: boolean;
+  matrix_consistent?: boolean;
+  spectral_only_change_pixels?: number;
+  spectral_only_change_area_m2?: number;
+  note?: string;
+}
+
+export interface BlindValidationSample {
+  sample_id: string;
+  row: number | null;
+  column: number | null;
+  longitude: number;
+  latitude: number;
+  reference_changed: string;
+  review_notes: string;
+}
+
 export interface ValidationMetrics {
   status?: string;
   message?: string;
+  skippedCount?: number;
+  referenceCoveragePct?: number | null;
+  dataQuality?: DataQualityChecks | null;
   modelName: string;
   backbone: string;
   datasetName: string;

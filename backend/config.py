@@ -62,7 +62,7 @@ APP_NAME = os.getenv("APP_NAME", "TVA Lens AI").strip() or "TVA Lens AI"
 APP_ENV = os.getenv("APP_ENV", "development").strip().lower() or "development"
 HOST = os.getenv("HOST", "127.0.0.1").strip() or "127.0.0.1"
 PORT = parse_positive_int(os.getenv("PORT"), default=8000, name="PORT")
-PIPELINE_VERSION = "1.0.0"
+PIPELINE_VERSION = "1.1.0"
 
 DATA_MODE = parse_data_mode(os.getenv("DATA_MODE", "simulated"))
 EE_PROJECT = os.getenv("EE_PROJECT", "").strip()

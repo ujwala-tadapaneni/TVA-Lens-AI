@@ -93,6 +93,13 @@ def fetch_period_aligned_data(
             f"No Sentinel-2 scenes available for {start_date} to {end_date} (exclusive)."
         )
 
+    s2_dates_info = s2_col.aggregate_array("system:time_start").sort().getInfo() or []
+    s2_dates = sorted({
+        date.fromtimestamp(float(ts) / 1000.0).isoformat()
+        for ts in s2_dates_info
+        if isinstance(ts, (int, float))
+    })
+
     s2_masked = s2_col.map(_mask_s2_scl)
     s2_median = s2_masked.median()
     s2_obs_count = s2_masked.select("B4").count().rename("s2_obs")
@@ -109,18 +116,36 @@ def fetch_period_aligned_data(
             f"No Dynamic World observations available for {start_date} to {end_date} (exclusive)."
         )
 
+    dw_dates_info = dw_col.aggregate_array("system:time_start").sort().getInfo() or []
+    dw_dates = sorted({
+        date.fromtimestamp(float(ts) / 1000.0).isoformat()
+        for ts in dw_dates_info
+        if isinstance(ts, (int, float))
+    })
+
     dw_mean = dw_col.select(DW_PROB_BANDS).mean()
     dw_obs_count = dw_col.select("label").count().rename("dw_obs")
     dw_arrays = _compute_pixels_to_dict(ee, dw_mean.addBands(dw_obs_count), grid, [*DW_PROB_BANDS, "dw_obs"])
 
-    probs = np.stack([np.nan_to_num(dw_arrays[b], nan=0.0) for b in DW_PROB_BANDS], axis=0)
-    top_prob = np.max(probs, axis=0)
-    cls_grid = np.argmax(probs, axis=0).astype(np.uint8)
+    raw_probs = np.stack([dw_arrays[b].astype(np.float32) for b in DW_PROB_BANDS], axis=0)
+    any_finite_prob = np.any(np.isfinite(raw_probs), axis=0)
+    probs = np.where(np.isfinite(raw_probs), raw_probs, 0.0)
+    prob_sum = np.sum(probs, axis=0)
+    has_valid_probs = any_finite_prob & (prob_sum > 1e-6)
+
+    top_prob = np.where(has_valid_probs, np.max(probs, axis=0), np.nan).astype(np.float32)
+    # Never allow missing Dynamic World data to fall through argmax() to class 0 (water).
+    cls_grid = np.where(has_valid_probs, np.argmax(probs, axis=0), 255).astype(np.uint8)
     s2_obs = np.nan_to_num(s2_arrays["s2_obs"], nan=0.0)
     dw_obs = np.nan_to_num(dw_arrays["dw_obs"], nan=0.0)
 
-    # Valid pixel requires finite reflectance and at least 1 observation
-    valid = np.isfinite(s2_arrays["B4"]) & np.isfinite(s2_arrays["B8"]) & (dw_obs >= 1)
+    # Valid pixel requires finite reflectance, at least 1 DW observation, and genuine probabilities.
+    valid = (
+        np.isfinite(s2_arrays["B4"])
+        & np.isfinite(s2_arrays["B8"])
+        & (dw_obs >= 1)
+        & has_valid_probs
+    )
 
     return {
         "year": year,
@@ -129,6 +154,10 @@ def fetch_period_aligned_data(
         "end_date_exclusive": end_date,
         "s2_scene_count": s2_count,
         "dw_scene_count": dw_count,
+        "s2_acquisition_dates": s2_dates,
+        "dw_acquisition_dates": dw_dates,
+        "first_acquisition_date": s2_dates[0] if s2_dates else None,
+        "last_acquisition_date": s2_dates[-1] if s2_dates else None,
         "bands": {b: s2_arrays[b] for b in S2_BANDS},
         "s2_obs": s2_obs,
         "dw_obs": dw_obs,

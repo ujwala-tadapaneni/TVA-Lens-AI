@@ -168,59 +168,82 @@ def compute_full_change_analysis(
     b_bare = _in_classes(before, BARE_CLASS_IDS)
     a_bare = _in_classes(after, BARE_CLASS_IDS)
 
+    # Authoritative overall change mask across ALL 9 Dynamic World classes
+    raw_changed = confident_valid & (before != after)
+    if apply_noise_filter:
+        changed_mask = apply_spatial_noise_filter(raw_changed, min_neighbors=1)
+    else:
+        changed_mask = raw_changed.copy()
+    filtered_out_mask = raw_changed & ~changed_mask
+
+    # Raw category masks preserved for diagnostics
     raw_masks = {
-        "tree_loss": confident_valid & b_tree & ~a_tree,
-        "tree_gain": confident_valid & ~b_tree & a_tree,
-        "vegetation_loss": confident_valid & b_veg & ~a_veg,
-        "vegetation_gain": confident_valid & ~b_veg & a_veg,
-        "urban_expansion": confident_valid & ~b_urban & a_urban,
-        "agricultural_loss": confident_valid & b_agri & ~a_agri,
-        "agricultural_gain": confident_valid & ~b_agri & a_agri,
-        "water_loss": confident_valid & b_water & ~a_water,
-        "water_gain": confident_valid & ~b_water & a_water,
-        "bare_change": confident_valid & (b_bare ^ a_bare),
+        "tree_loss": raw_changed & b_tree & ~a_tree,
+        "tree_gain": raw_changed & ~b_tree & a_tree,
+        "vegetation_loss": raw_changed & b_veg & ~a_veg,
+        "vegetation_gain": raw_changed & ~b_veg & a_veg,
+        "urban_expansion": raw_changed & ~b_urban & a_urban,
+        "agricultural_loss": raw_changed & b_agri & ~a_agri,
+        "agricultural_gain": raw_changed & ~b_agri & a_agri,
+        "water_loss": raw_changed & b_water & ~a_water,
+        "water_gain": raw_changed & ~b_water & a_water,
+        "bare_change": raw_changed & (b_bare ^ a_bare),
     }
 
-    if apply_noise_filter:
-        masks = {k: apply_spatial_noise_filter(v, min_neighbors=1) for k, v in raw_masks.items()}
-    else:
-        masks = {k: v.copy() for k, v in raw_masks.items()}
-
+    # Category masks derived strictly from the final retained unique change mask
+    masks = {
+        "tree_loss": changed_mask & b_tree & ~a_tree,
+        "tree_gain": changed_mask & ~b_tree & a_tree,
+        "vegetation_loss": changed_mask & b_veg & ~a_veg,
+        "vegetation_gain": changed_mask & ~b_veg & a_veg,
+        "urban_expansion": changed_mask & ~b_urban & a_urban,
+        "agricultural_loss": changed_mask & b_agri & ~a_agri,
+        "agricultural_gain": changed_mask & ~b_agri & a_agri,
+        "water_loss": changed_mask & b_water & ~a_water,
+        "water_gain": changed_mask & ~b_water & a_water,
+        "bare_change": changed_mask & (b_bare ^ a_bare),
+    }
     # Alias for Mission 01 compatibility
     masks["bare_ground_changes"] = masks["bare_change"]
-
-    # Unique changed pixels (never double counted across overlapping categories)
-    raw_changed = confident_valid & (before != after)
-    changed_union = np.zeros(before.shape, dtype=bool)
-    for key in (
-        "tree_loss",
-        "tree_gain",
-        "vegetation_loss",
-        "vegetation_gain",
-        "urban_expansion",
-        "agricultural_loss",
-        "agricultural_gain",
-        "water_loss",
-        "water_gain",
-        "bare_change",
-    ):
-        changed_union |= masks[key]
-    masks["changed"] = changed_union
+    masks["changed"] = changed_mask
     masks["uncertain"] = uncertain
 
+    # Mutually exclusive pixel accounting (never count uncertain as unchanged)
     total_pixels = int(selected.sum())
     valid_pixels = int(valid.sum())
     excluded_pixels = total_pixels - valid_pixels
     uncertain_pixels = int(uncertain.sum())
-    changed_pixels = int(changed_union.sum())
-    unchanged_pixels = int((valid & ~changed_union).sum())
+    confident_pixels = int(confident_valid.sum())
+    raw_changed_pixels = int(raw_changed.sum())
+    filtered_out_pixels = int(filtered_out_mask.sum())
+    changed_pixels = int(changed_mask.sum())
+    unchanged_pixels = int((confident_valid & ~changed_mask).sum())
 
     total_area_km2 = total_pixels * pixel_area_km2
     valid_area_km2 = valid_pixels * pixel_area_km2
     excluded_area_km2 = excluded_pixels * pixel_area_km2
     uncertain_area_km2 = uncertain_pixels * pixel_area_km2
+    confident_area_km2 = confident_pixels * pixel_area_km2
+    raw_changed_area_km2 = raw_changed_pixels * pixel_area_km2
+    filtered_out_area_km2 = filtered_out_pixels * pixel_area_km2
     changed_area_km2 = changed_pixels * pixel_area_km2
     unchanged_area_km2 = unchanged_pixels * pixel_area_km2
+
+    changed_area_pct = (
+        round((changed_pixels / confident_pixels) * 100.0, 2)
+        if confident_pixels > 0
+        else None
+    )
+    uncertain_pct = (
+        round((uncertain_pixels / valid_pixels) * 100.0, 2)
+        if valid_pixels > 0
+        else None
+    )
+    data_status = (
+        "insufficient_data"
+        if confident_pixels == 0
+        else ("ok" if changed_pixels > 0 else "no_detected_change")
+    )
 
     def _area_obj(px_count: int) -> dict[str, float]:
         km2 = px_count * pixel_area_km2
@@ -295,17 +318,29 @@ def compute_full_change_analysis(
         "crops_to_vegetation": round(int((confident_valid & (before == 4) & a_veg).sum()) * pixel_area_km2, 4),
     }
 
-    # Area invariants check
+    # Area invariants check (mutually exclusive: valid = confident + uncertain; confident = changed + unchanged)
     invariants = {
         "valid_plus_excluded_equals_total": abs((valid_area_km2 + excluded_area_km2) - total_area_km2) < 1e-4,
-        "changed_plus_unchanged_equals_valid": abs((changed_area_km2 + unchanged_area_km2) - valid_area_km2) < 1e-4,
+        "confident_plus_uncertain_equals_valid": abs((confident_area_km2 + uncertain_area_km2) - valid_area_km2) < 1e-4,
+        "changed_plus_unchanged_equals_confident": abs((changed_area_km2 + unchanged_area_km2) - confident_area_km2) < 1e-4,
+        "changed_plus_unchanged_equals_valid": abs((changed_area_km2 + unchanged_area_km2 + uncertain_area_km2) - valid_area_km2) < 1e-4,
         "matrix_total_equals_valid": matrix_sum_px == valid_pixels,
-        "raw_changed_pixels": int(raw_changed.sum()),
+        "selected_pixels": total_pixels,
+        "valid_pixels": valid_pixels,
+        "excluded_pixels": excluded_pixels,
+        "uncertain_pixels": uncertain_pixels,
+        "confident_pixels": confident_pixels,
+        "raw_changed_pixels": raw_changed_pixels,
+        "filtered_out_pixels": filtered_out_pixels,
         "filtered_changed_pixels": changed_pixels,
+        "retained_changed_pixels": changed_pixels,
+        "unchanged_pixels": unchanged_pixels,
         "noise_filter_applied": apply_noise_filter,
+        "noise_filter_rule": "8-connected neighborhood >= 1 retained changed neighbor" if apply_noise_filter else "none",
     }
 
     metrics = {
+        "data_status": data_status,
         "total_area_km2": round(total_area_km2, 4),
         "total_area_ha": round(total_area_km2 * 100.0, 4),
         "total_area_m2": round(total_area_km2 * 1_000_000.0, 2),
@@ -313,11 +348,24 @@ def compute_full_change_analysis(
         "valid_area_km2": round(valid_area_km2, 4),
         "valid_area_ha": round(valid_area_km2 * 100.0, 4),
         "valid_area_m2": round(valid_area_km2 * 1_000_000.0, 2),
+        "confident_area_km2": round(confident_area_km2, 4),
+        "confident_area_ha": round(confident_area_km2 * 100.0, 4),
+        "confident_area_m2": round(confident_area_km2 * 1_000_000.0, 2),
         "excluded_area_km2": round(excluded_area_km2, 4),
         "unchanged_area_km2": round(unchanged_area_km2, 4),
+        "unchanged_area_m2": round(unchanged_area_km2 * 1_000_000.0, 2),
+        "raw_changed_area_km2": round(raw_changed_area_km2, 4),
+        "raw_changed_area_m2": round(raw_changed_area_km2 * 1_000_000.0, 2),
+        "filtered_out_area_km2": round(filtered_out_area_km2, 4),
+        "filtered_out_area_m2": round(filtered_out_area_km2 * 1_000_000.0, 2),
         "changed_area_km2": round(changed_area_km2, 4),
         "changed_area_ha": round(changed_area_km2 * 100.0, 4),
         "changed_area_m2": round(changed_area_km2 * 1_000_000.0, 2),
+        "changed_area_pct": changed_area_pct,
+        "changed_pct_denominator": "confident_area_km2",
+        "uncertain_area_km2": round(uncertain_area_km2, 4),
+        "uncertain_area_m2": round(uncertain_area_km2 * 1_000_000.0, 2),
+        "uncertain_pct": uncertain_pct,
         "tree_loss_km2": round(int(masks["tree_loss"].sum()) * pixel_area_km2, 4),
         "tree_gain_km2": round(int(masks["tree_gain"].sum()) * pixel_area_km2, 4),
         "vegetation_loss_km2": round(int(masks["vegetation_loss"].sum()) * pixel_area_km2, 4),
@@ -329,7 +377,6 @@ def compute_full_change_analysis(
         "water_gain_km2": round(int(masks["water_gain"].sum()) * pixel_area_km2, 4),
         "bare_change_km2": round(int(masks["bare_change"].sum()) * pixel_area_km2, 4),
         "bare_ground_changes_km2": round(int(masks["bare_change"].sum()) * pixel_area_km2, 4),
-        "uncertain_area_km2": round(uncertain_area_km2, 4),
         "valid_coverage_pct": round((valid_pixels / total_pixels) * 100.0, 2) if total_pixels else 0.0,
     }
 

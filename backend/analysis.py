@@ -811,7 +811,8 @@ def run_analysis(analysis_id: str, req: AnalyzeRequest, mode: str | None = None)
             bsi_after=bsi_a,
         )
 
-        # Stratified ~100-sample reference validation CSV
+        # Stratified ~100-sample reference validation CSV aligned to final retained change mask
+        confident_mask = common_valid & ~uncertain_mask
         generate_validation_samples_csv(
             analysis_id=analysis_id,
             before_cls=before_cls,
@@ -819,7 +820,57 @@ def run_analysis(analysis_id: str, req: AnalyzeRequest, mode: str | None = None)
             valid_mask=common_valid,
             bounds=bounds,
             target_samples=100,
+            changed_mask=masks["changed"],
+            confident_mask=confident_mask,
         )
+
+        # Significant spectral shifts inside unchanged classes (seasonal/degradation indicator, NOT categorical change)
+        unchanged_confident = confident_mask & ~masks["changed"]
+        spectral_only_change = (
+            unchanged_confident
+            & np.isfinite(ndvi_diff)
+            & (np.abs(ndvi_diff) >= 0.15)
+        )
+        spectral_only_pixels = int(spectral_only_change.sum())
+        spectral_only_area_m2 = round(spectral_only_pixels * acquired["pixel_area_km2"] * 1_000_000.0, 2)
+
+        # Automatic data quality diagnostics (distinct from independent reference validation)
+        def _mean_finite(arr: np.ndarray, mask: np.ndarray) -> float | None:
+            vals = arr[mask & np.isfinite(arr)]
+            return round(float(np.mean(vals)), 4) if vals.size > 0 else None
+
+        data_quality = {
+            "status": (
+                "insufficient_data"
+                if change["invariants"]["confident_pixels"] == 0
+                else ("limited" if metrics["valid_coverage_pct"] < 50.0 else "good")
+            ),
+            "valid_coverage_pct": metrics["valid_coverage_pct"],
+            "uncertain_pct": metrics.get("uncertain_pct"),
+            "mean_confidence_before": _mean_finite(b_data["top_prob"], common_valid),
+            "mean_confidence_after": _mean_finite(a_data["top_prob"], common_valid),
+            "mean_s2_obs_before": _mean_finite(b_data["s2_obs"], common_valid),
+            "mean_s2_obs_after": _mean_finite(a_data["s2_obs"], common_valid),
+            "mean_dw_obs_before": _mean_finite(b_data["dw_obs"], common_valid),
+            "mean_dw_obs_after": _mean_finite(a_data["dw_obs"], common_valid),
+            "alignment_ok": bool(
+                acquired["alignment"].get("crs_matched")
+                and acquired["alignment"].get("dimensions_matched")
+                and acquired["alignment"].get("bounds_matched")
+            ),
+            "area_invariants_ok": bool(
+                change["invariants"]["valid_plus_excluded_equals_total"]
+                and change["invariants"]["confident_plus_uncertain_equals_valid"]
+                and change["invariants"]["changed_plus_unchanged_equals_confident"]
+            ),
+            "matrix_consistent": bool(change["invariants"]["matrix_total_equals_valid"]),
+            "spectral_only_change_pixels": spectral_only_pixels,
+            "spectral_only_change_area_m2": spectral_only_area_m2,
+            "note": (
+                "Automatic data quality checks verify coverage, alignment, and internal math consistency. "
+                "They are NOT independently measured model accuracy."
+            ),
+        }
 
         grid_meta = {
             "analysis_id": analysis_id,
@@ -939,13 +990,18 @@ def run_analysis(analysis_id: str, req: AnalyzeRequest, mode: str | None = None)
                 "end_date_exclusive": b_data["end_date_exclusive"],
                 "s2_scene_count": b_data["s2_scene_count"],
                 "dw_scene_count": b_data["dw_scene_count"],
+                "first_acquisition_date": b_data.get("first_acquisition_date"),
+                "last_acquisition_date": b_data.get("last_acquisition_date"),
             },
             "after_period": {
                 "start_date": a_data["start_date"],
                 "end_date_exclusive": a_data["end_date_exclusive"],
                 "s2_scene_count": a_data["s2_scene_count"],
                 "dw_scene_count": a_data["dw_scene_count"],
+                "first_acquisition_date": a_data.get("first_acquisition_date"),
+                "last_acquisition_date": a_data.get("last_acquisition_date"),
             },
+            "data_quality": data_quality,
             "thresholds": {
                 "min_class_probability": MIN_CLASS_PROBABILITY,
                 "min_valid_observations": MIN_VALID_OBSERVATIONS,
@@ -958,13 +1014,21 @@ def run_analysis(analysis_id: str, req: AnalyzeRequest, mode: str | None = None)
         (analysis_dir / "metadata.json").write_text(json.dumps(metadata, indent=2), encoding="utf-8")
 
         env_assessment = _build_environmental_assessment(metrics, req, active_mode)
-        summary = (
-            f"{'Simulated' if active_mode == 'simulated' else 'Satellite (Earth Engine)'} analysis for "
-            f"{req.location} ({req.start_year}-{req.end_year}) detected {metrics['changed_area_km2']:.4f} km^2 "
-            f"of unique land transformation across {metrics['valid_area_km2']:.4f} km^2 of valid analyzed area. "
-            f"Primary drivers include {metrics['urban_expansion_km2']:.4f} km^2 of urban expansion "
-            f"and {metrics['vegetation_loss_km2']:.4f} km^2 of vegetation loss."
-        )
+        if change["invariants"]["confident_pixels"] == 0:
+            summary = (
+                f"Insufficient reliable observations for {req.location} ({req.start_year}-{req.end_year}): "
+                f"0 confident pixels remained after cloud masking and confidence filtering "
+                f"(valid={change['invariants']['valid_pixels']}, uncertain={change['invariants']['uncertain_pixels']})."
+            )
+        else:
+            summary = (
+                f"{'Simulated' if active_mode == 'simulated' else 'Satellite (Earth Engine)'} analysis for "
+                f"{req.location} ({req.start_year}-{req.end_year}) detected {metrics['changed_area_km2']:.4f} km^2 "
+                f"({metrics['changed_area_m2']:.0f} m^2) of unique land transformation across "
+                f"{metrics['confident_area_km2']:.4f} km^2 of confident analyzed area. "
+                f"Primary drivers include {metrics['urban_expansion_km2']:.4f} km^2 of urban expansion "
+                f"and {metrics['vegetation_loss_km2']:.4f} km^2 of vegetation loss."
+            )
 
         # Preserve Mission 01 keys AND include Section 25 frontend compatibility keys
         results_payload = {
@@ -1030,6 +1094,18 @@ def run_analysis(analysis_id: str, req: AnalyzeRequest, mode: str | None = None)
             "transition_matrix_pct": change["transition_matrix_pct"],
             "spectral_summary": spectral_summary,
             "invariants": change["invariants"],
+            "data_quality": data_quality,
+            "stage_counts": {
+                "selected_pixels": change["invariants"]["selected_pixels"],
+                "valid_pixels": change["invariants"]["valid_pixels"],
+                "excluded_pixels": change["invariants"]["excluded_pixels"],
+                "uncertain_pixels": change["invariants"]["uncertain_pixels"],
+                "confident_pixels": change["invariants"]["confident_pixels"],
+                "raw_changed_pixels": change["invariants"]["raw_changed_pixels"],
+                "filtered_out_pixels": change["invariants"]["filtered_out_pixels"],
+                "retained_changed_pixels": change["invariants"]["retained_changed_pixels"],
+                "unchanged_pixels": change["invariants"]["unchanged_pixels"],
+            },
             "environmental_assessment": env_assessment,
             "summary": summary,
             "dataset_limitations": limitations,

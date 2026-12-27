@@ -1,4 +1,4 @@
-"""Manual reference validation workflow: sample CSV, blind review PDF, and metrics."""
+"""Manual reference validation workflow: stratified sampling, blind review, and scoring."""
 
 from __future__ import annotations
 
@@ -7,7 +7,7 @@ import io
 import json
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Optional
 
 import numpy as np
 from reportlab.lib import colors
@@ -15,7 +15,7 @@ from reportlab.lib.pagesizes import A4
 from reportlab.lib.styles import getSampleStyleSheet
 from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 
-from config import DATA_DIR, DW_CLASSES
+from config import DATA_DIR
 
 
 def generate_validation_samples_csv(
@@ -26,21 +26,41 @@ def generate_validation_samples_csv(
     bounds: dict[str, float],
     target_samples: int = 100,
     seed: int = 42,
+    changed_mask: Optional[np.ndarray] = None,
+    confident_mask: Optional[np.ndarray] = None,
 ) -> Path:
-    """Create a reproducible stratified reference annotation CSV (labels initially blank)."""
+    """Create a reproducible stratified reference annotation CSV (labels initially blank).
+
+    Samples strictly from the eligible confident region:
+    - changed stratum: final retained changed mask
+    - unchanged stratum: confident valid mask AND NOT changed
+    Excludes invalid and uncertain pixels. Handles single-stratum AOIs safely.
+    """
     analysis_dir = DATA_DIR / analysis_id
     analysis_dir.mkdir(parents=True, exist_ok=True)
     csv_path = analysis_dir / "labels.csv"
 
     rng = np.random.default_rng(seed)
-    changed = valid_mask & (before_cls != after_cls)
-    unchanged = valid_mask & (before_cls == after_cls)
+    eligible = (
+        confident_mask.astype(bool) & valid_mask.astype(bool)
+        if confident_mask is not None
+        else valid_mask.astype(bool)
+    )
+    retained_changed = (
+        changed_mask.astype(bool) & eligible
+        if changed_mask is not None
+        else eligible & (before_cls != after_cls)
+    )
+    unchanged = eligible & ~retained_changed
 
-    ch_coords = np.argwhere(changed)
+    ch_coords = np.argwhere(retained_changed)
     un_coords = np.argwhere(unchanged)
 
     n_ch = min(len(ch_coords), target_samples // 2)
     n_un = min(len(un_coords), target_samples - n_ch)
+    # If unchanged stratum is smaller than quota, fill remaining from changed if available.
+    if n_ch + n_un < target_samples and len(ch_coords) > n_ch:
+        n_ch = min(len(ch_coords), target_samples - n_un)
 
     chosen: list[tuple[int, int]] = []
     if n_ch > 0:
@@ -76,12 +96,50 @@ def generate_validation_samples_csv(
     return csv_path
 
 
+def load_blind_samples(analysis_id: str) -> dict[str, Any]:
+    """Return blind sample coordinates and observation dates without model predictions."""
+    analysis_dir = DATA_DIR / analysis_id
+    labels_path = analysis_dir / "labels.csv"
+    if not labels_path.exists():
+        return {"analysis_id": analysis_id, "count": 0, "samples": [], "observation_dates": {}}
+
+    meta_file = analysis_dir / "metadata.json"
+    meta = json.loads(meta_file.read_text(encoding="utf-8")) if meta_file.exists() else {}
+    obs_dates = {
+        "before_start": meta.get("before_period", {}).get("start_date"),
+        "before_end": meta.get("before_period", {}).get("end_date_exclusive"),
+        "after_start": meta.get("after_period", {}).get("start_date"),
+        "after_end": meta.get("after_period", {}).get("end_date_exclusive"),
+    }
+
+    samples: list[dict[str, Any]] = []
+    with labels_path.open("r", encoding="utf-8") as fh:
+        for row in csv.DictReader(fh):
+            samples.append({
+                "sample_id": (row.get("sample_id") or "").strip(),
+                "row": int(row["row"]) if row.get("row") not in (None, "") else None,
+                "column": int(row["column"]) if row.get("column") not in (None, "") else None,
+                "longitude": float(row["longitude"]),
+                "latitude": float(row["latitude"]),
+                "reference_changed": (row.get("reference_changed") or "").strip(),
+                "review_notes": (row.get("review_notes") or "").strip(),
+            })
+
+    return {
+        "analysis_id": analysis_id,
+        "count": len(samples),
+        "observation_dates": obs_dates,
+        "samples": samples,
+        "note": "Model predictions are intentionally omitted for independent blind review.",
+    }
+
+
 def evaluate_reference_csv(
     analysis_id: str,
     csv_text: str,
     mode: str = "simulated",
 ) -> dict[str, Any]:
-    """Validate and score imported reference labels against model predictions."""
+    """Validate and score imported reference labels against the final retained change mask."""
     analysis_dir = DATA_DIR / analysis_id
     grid_meta = json.loads((analysis_dir / "grid.json").read_text(encoding="utf-8"))
     bounds = grid_meta["bounds"]
@@ -91,6 +149,8 @@ def evaluate_reference_csv(
     with np.load(analysis_dir / "pixels.npz") as data:
         pred_changed = data["changed"].astype(bool)
         valid_mask = data["valid"].astype(bool)
+        uncertain_mask = data["uncertain"].astype(bool) if "uncertain" in data else np.zeros_like(valid_mask)
+        eligible_mask = valid_mask & ~uncertain_mask
 
     reader = csv.DictReader(io.StringIO(csv_text))
     required_cols = {"sample_id", "longitude", "latitude", "reference_changed"}
@@ -133,7 +193,7 @@ def evaluate_reference_csv(
         col = min(size - 1, max(0, int((lon - west) / max(east - west, 1e-9) * size)))
         r_idx = min(size - 1, max(0, int((north - lat) / max(north - south, 1e-9) * size)))
 
-        if not valid_mask[r_idx, col]:
+        if not eligible_mask[r_idx, col]:
             skipped += 1
             continue
 
@@ -160,16 +220,25 @@ def evaluate_reference_csv(
             "mode": mode,
             "evaluated_samples": 0,
             "skipped_samples": skipped,
-            "message": "No labeled valid reference samples found; validation remains pending.",
+            "accuracy": None,
+            "precision": None,
+            "recall": None,
+            "f1_score": None,
+            "iou": None,
+            "message": "No labeled eligible reference samples found; validation remains pending.",
         }
         (analysis_dir / "validation.json").write_text(json.dumps(payload, indent=2), encoding="utf-8")
         return payload
 
     accuracy = (tp + tn) / evaluated
-    precision = tp / (tp + fp) if (tp + fp) > 0 else 0.0
-    recall = tp / (tp + fn) if (tp + fn) > 0 else 0.0
-    f1 = (2 * precision * recall / (precision + recall)) if (precision + recall) > 0 else 0.0
-    iou = tp / (tp + fp + fn) if (tp + fp + fn) > 0 else 0.0
+    precision: Optional[float] = round(tp / (tp + fp), 4) if (tp + fp) > 0 else None
+    recall: Optional[float] = round(tp / (tp + fn), 4) if (tp + fn) > 0 else None
+    f1: Optional[float] = (
+        round((2 * precision * recall) / (precision + recall), 4)
+        if (precision is not None and recall is not None and (precision + recall) > 0)
+        else None
+    )
+    iou: Optional[float] = round(tp / (tp + fp + fn), 4) if (tp + fp + fn) > 0 else None
     total_rows = evaluated + skipped
 
     payload = {
@@ -186,21 +255,67 @@ def evaluate_reference_csv(
         "false_positives": fp,
         "false_negatives": fn,
         "accuracy": round(accuracy, 4),
-        "precision": round(precision, 4),
-        "recall": round(recall, 4),
-        "f1_score": round(f1, 4),
-        "iou": round(iou, 4),
+        "precision": precision,
+        "recall": recall,
+        "f1_score": f1,
+        "iou": iou,
         "confusion_matrix": {
             "ref_unchanged": {"pred_unchanged": tn, "pred_changed": fp},
             "ref_changed": {"pred_unchanged": fn, "pred_changed": tp},
         },
         "limitations": [
+            "Sample-level accuracy reflects only the annotated stratified samples, not a full-AOI census.",
             "Manual interpretation using the same source imagery is subject to visual ambiguity.",
             "Dynamic World predictions are never used as ground-truth reference labels.",
         ],
     }
     (analysis_dir / "validation.json").write_text(json.dumps(payload, indent=2), encoding="utf-8")
     return payload
+
+
+def submit_reviewed_labels(
+    analysis_id: str,
+    reviews: list[dict[str, Any]],
+    mode: str = "simulated",
+) -> dict[str, Any]:
+    """Persist in-app blind review labels back into labels.csv and evaluate metrics."""
+    analysis_dir = DATA_DIR / analysis_id
+    labels_path = analysis_dir / "labels.csv"
+    if not labels_path.exists():
+        raise ValueError("Reference sample CSV not found for this analysis")
+
+    review_map: dict[str, dict[str, str]] = {}
+    for item in reviews:
+        sid = str(item.get("sample_id", "")).strip()
+        if not sid:
+            continue
+        label = str(item.get("reference_changed", "")).strip()
+        if label not in {"", "0", "1"}:
+            raise ValueError(f"Invalid label {label!r} for sample {sid}; must be 0, 1, or blank")
+        review_map[sid] = {
+            "reference_changed": label,
+            "review_notes": str(item.get("review_notes", "")).strip()[:240],
+        }
+
+    rows: list[dict[str, str]] = []
+    with labels_path.open("r", encoding="utf-8") as fh:
+        reader = csv.DictReader(fh)
+        fieldnames = list(reader.fieldnames or [])
+        for row in reader:
+            sid = (row.get("sample_id") or "").strip()
+            if sid in review_map:
+                row["reference_changed"] = review_map[sid]["reference_changed"]
+                row["review_notes"] = review_map[sid]["review_notes"]
+            rows.append(row)
+
+    buf = io.StringIO()
+    writer = csv.DictWriter(buf, fieldnames=fieldnames)
+    writer.writeheader()
+    writer.writerows(rows)
+    csv_text = buf.getvalue()
+    labels_path.write_text(csv_text, encoding="utf-8")
+
+    return evaluate_reference_csv(analysis_id, csv_text, mode=mode)
 
 
 def build_blind_review_pdf(analysis_id: str) -> Path:
@@ -229,7 +344,7 @@ def build_blind_review_pdf(analysis_id: str) -> Path:
     if labels_path.exists():
         with labels_path.open("r", encoding="utf-8") as fh:
             for i, row in enumerate(csv.DictReader(fh)):
-                if i >= 40:
+                if i >= 60:
                     break
                 rows.append([
                     row.get("sample_id", ""),

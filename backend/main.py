@@ -48,7 +48,12 @@ from supabase_history import History
 from models import AnalyzeRequest, BoundaryRequest, ChatRequest, LoginRequest, RegisterRequest, TimelineRequest
 from report import build_analysis_pdf
 from services import ai_service, auth_service, earth_engine_service as ee_service
-from services.validation_service import build_blind_review_pdf, evaluate_reference_csv
+from services.validation_service import (
+    build_blind_review_pdf,
+    evaluate_reference_csv,
+    load_blind_samples,
+    submit_reviewed_labels,
+)
 
 logging.basicConfig(
     level=logging.INFO,
@@ -618,17 +623,70 @@ def get_hotspots(analysis_id: str) -> dict[str, Any]:
 @private.get("/api/validation/{analysis_id}")
 def get_validation(analysis_id: str) -> dict[str, Any]:
     analysis_dir = _validate_analysis_id(analysis_id)
+    meta_file = analysis_dir / "metadata.json"
+    data_quality = None
+    if meta_file.exists():
+        try:
+            data_quality = json.loads(meta_file.read_text(encoding="utf-8")).get("data_quality")
+        except Exception:
+            data_quality = None
     validation_file = analysis_dir / "validation.json"
     if validation_file.exists():
-        return json.loads(validation_file.read_text(encoding="utf-8"))
+        payload = json.loads(validation_file.read_text(encoding="utf-8"))
+        if data_quality is not None:
+            payload.setdefault("data_quality", data_quality)
+        return payload
     st = _load_status(analysis_dir)
     return {
         "analysis_id": analysis_id,
         "status": "pending",
         "validation_status": "pending",
         "mode": st.get("mode", config.DATA_MODE),
+        "data_quality": data_quality,
         "message": "Validation has not been performed for this analysis.",
     }
+
+
+@private.get("/api/validation/{analysis_id}/template")
+def get_validation_template(analysis_id: str) -> FileResponse:
+    analysis_dir = _require_completed(analysis_id)
+    labels_path = analysis_dir / "labels.csv"
+    if not labels_path.exists():
+        raise HTTPException(status_code=404, detail="Reference template CSV not found")
+    return FileResponse(
+        path=str(labels_path),
+        media_type="text/csv",
+        filename=f"terralens-labels-{analysis_id}.csv",
+    )
+
+
+@private.get("/api/validation/{analysis_id}/samples")
+def get_validation_samples(analysis_id: str) -> dict[str, Any]:
+    _require_completed(analysis_id)
+    return load_blind_samples(analysis_id)
+
+
+@private.post("/api/validation/{analysis_id}/submit")
+async def submit_validation_reviews(request: Request, analysis_id: str, payload: dict[str, Any]) -> dict[str, Any]:
+    analysis_dir = _require_completed(analysis_id)
+    reviews = payload.get("reviews")
+    if not isinstance(reviews, list) or len(reviews) == 0:
+        raise HTTPException(status_code=422, detail="reviews must be a non-empty list")
+    st = _load_status(analysis_dir)
+    try:
+        result = submit_reviewed_labels(analysis_id, reviews, mode=st.get("mode", config.DATA_MODE))
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    res_file = analysis_dir / "results.json"
+    if res_file.exists():
+        res_data = json.loads(res_file.read_text(encoding="utf-8"))
+        res_data["validation_status"] = result["validation_status"]
+        res_file.write_text(json.dumps(res_data, indent=2), encoding="utf-8")
+    if CLOUD:
+        from starlette.concurrency import run_in_threadpool
+        await run_in_threadpool(save_snapshot, request.state.owner, analysis_id)
+    return result
 
 
 @private.post("/api/validation/{analysis_id}/import")
