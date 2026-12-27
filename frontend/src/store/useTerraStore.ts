@@ -75,6 +75,7 @@ interface TerraState {
   ) => void;
   toggleLayer: (layerId: LayerKey) => void;
   setLayerOpacity: (layerId: LayerKey, opacity: number) => void;
+  hideAllChanges: () => void;
   setAnalysisProgress: (progress: number, stage: string, status?: AnalysisStatus) => void;
   beginAnalysis: () => void;
   setAnalysisId: (analysisId: string) => void;
@@ -318,6 +319,13 @@ export const useTerraStore = create<TerraState>((set, get) => ({
     set((state) => ({
       layers: state.layers.map((layer) =>
         layer.id === layerId ? { ...layer, opacity } : layer
+      ),
+    })),
+
+  hideAllChanges: () =>
+    set((state) => ({
+      layers: state.layers.map((layer) =>
+        layer.id === "hotspots" ? layer : { ...layer, visible: false }
       ),
     })),
 

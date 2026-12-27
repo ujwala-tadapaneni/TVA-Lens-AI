@@ -81,13 +81,18 @@ const BASEMAP_STYLE: StyleSpecification = {
 };
 
 const RASTERS = [
-  ["beforeImageUrl", "trueColor", "Baseline imagery", "#E2E8F0"],
-  ["afterImageUrl", "trueColor", "Recent imagery", "#E2E8F0"],
+  ["beforeImageUrl", "trueColor", "Historical baseline (Sentinel-2, 10–20m)", "#E2E8F0"],
+  ["afterImageUrl", "trueColor", "Historical recent (Sentinel-2, 10–20m)", "#E2E8F0"],
   ["ndviDifferenceUrl", "ndviHeatmap", "NDVI loss / gain", "#16A34A"],
   ["changeOverlayUrl", "changeMask", "Detected change", "#EF4444"],
   ["urbanExpansionUrl", "urbanGrowth", "Urban expansion", "#F97316"],
+  ["vegetationLossUrl", "vegetationLoss", "Vegetation loss", "#DC2626"],
+  ["vegetationGainUrl", "vegetationGain", "Vegetation gain", "#22C55E"],
+  ["agriculturalLossUrl", "agriculturalChanges", "Agricultural loss", "#A855F7"],
+  ["agriculturalGainUrl", "agriculturalChanges", "Agricultural gain", "#84CC16"],
   ["waterLossUrl", "waterBodies", "Water loss", "#EAB308"],
   ["waterGainUrl", "waterBodies", "Water gain", "#0EA5E9"],
+  ["uncertainUrl", "uncertainAreas", "Uncertain areas", "#94A3B8"],
 ] as const;
 
 function hotspotMarkerClass(isSelected: boolean): string {
@@ -133,6 +138,7 @@ export function GisMap({ pixelInspectActive, clearTrigger }: GisMapProps) {
   const setMapState = useTerraStore((s) => s.setMapState);
   const setSelectedHotspotId = useTerraStore((s) => s.setSelectedHotspotId);
   const setInspectedPixel = useTerraStore((s) => s.setInspectedPixel);
+  const hideAllChanges = useTerraStore((s) => s.hideAllChanges);
 
   useEffect(() => {
     inspectRef.current = pixelInspectActive;
@@ -245,7 +251,7 @@ export function GisMap({ pixelInspectActive, clearTrigger }: GisMapProps) {
         source: "aoi-radius",
         paint: {
           "fill-color": "#00C8FF",
-          "fill-opacity": 0.05,
+          "fill-opacity": 0,
         },
       });
       map.addLayer({
@@ -254,9 +260,9 @@ export function GisMap({ pixelInspectActive, clearTrigger }: GisMapProps) {
         source: "aoi-radius",
         paint: {
           "line-color": "#00C8FF",
-          "line-width": 1.75,
+          "line-width": 2,
           "line-dasharray": [4, 3],
-          "line-opacity": 0.85,
+          "line-opacity": 0.9,
         },
       });
 
@@ -684,11 +690,20 @@ export function GisMap({ pixelInspectActive, clearTrigger }: GisMapProps) {
           <div className="mt-2 space-y-1">
             {visibleRasters.map(([key, layer, label, color]) => (
               <div key={key} className="flex items-center gap-2">
-                <span className="size-2.5 rounded-sm" style={{ background: layer === "ndviHeatmap" ? "linear-gradient(90deg,#dc2626,white,#16a34a)" : color }} />
-                {label}{layer === "trueColor" ? " · " + (showBefore ? results.startYear : results.endYear) : ""}
+                <span className="size-2.5 shrink-0 rounded-sm" style={{ background: layer === "ndviHeatmap" ? "linear-gradient(90deg,#dc2626,white,#16a34a)" : color }} />
+                <span>{label}{layer === "trueColor" ? " · " + (showBefore ? results.startYear : results.endYear) : ""}</span>
               </div>
             ))}
-            <div className="flex items-center gap-2"><span className="w-3 border-t border-dashed border-cyan-400" />Selected area</div>
+            <div className="flex items-center gap-2"><span className="w-3 border-t-2 border-dashed border-[#00C8FF]" />Selected AOI boundary</div>
+            <Button
+              type="button"
+              variant="outline"
+              size="xs"
+              onClick={hideAllChanges}
+              className="mt-2 w-full border-[#203047] bg-[#0B1220] text-[10px] text-slate-200 hover:border-[#00C8FF]/50"
+            >
+              Hide All Changes
+            </Button>
           </div>
         </details>
       )}

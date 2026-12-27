@@ -90,6 +90,7 @@ export function AnalysisSidebar() {
   const setDrawMode = useTerraStore((s) => s.setDrawMode);
   const toggleLayer = useTerraStore((s) => s.toggleLayer);
   const setLayerOpacity = useTerraStore((s) => s.setLayerOpacity);
+  const hideAllChanges = useTerraStore((s) => s.hideAllChanges);
 
   const filteredLocations = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -400,10 +401,21 @@ export function AnalysisSidebar() {
 
       {/* Layer Controls */}
       <section className="space-y-3">
-        <span className="flex items-center gap-1.5 text-xs font-semibold tracking-wider text-slate-300 uppercase">
-          <Layers className="size-3.5 text-[#00C8FF]" />
-          Layer Controls
-        </span>
+        <div className="flex items-center justify-between gap-2">
+          <span className="flex items-center gap-1.5 text-xs font-semibold tracking-wider text-slate-300 uppercase">
+            <Layers className="size-3.5 text-[#00C8FF]" />
+            Layer Controls
+          </span>
+          <Button
+            type="button"
+            variant="ghost"
+            size="xs"
+            onClick={hideAllChanges}
+            className="h-6 px-2 text-[10px] text-slate-300 hover:bg-[#111C2E] hover:text-[#00C8FF]"
+          >
+            Hide All Changes
+          </Button>
+        </div>
 
         <div className="space-y-2.5">
           {layers.map((layer) => (
@@ -414,6 +426,10 @@ export function AnalysisSidebar() {
               <div className="flex items-center justify-between gap-2">
                 <div className="min-w-0">
                   <div className="flex items-center gap-1.5">
+                    <span
+                      className="size-2.5 shrink-0 rounded-sm border border-white/10"
+                      style={{ backgroundColor: layer.color }}
+                    />
                     <span className="truncate text-xs font-medium text-slate-100">
                       {layer.label}
                     </span>

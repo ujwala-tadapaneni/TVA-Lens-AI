@@ -551,8 +551,13 @@ function mapLiveResult(
       ndviAfterUrl: layerUrl("after_ndvi"),
       changeOverlayUrl: layerUrl("changed"),
       urbanExpansionUrl: layerUrl("urban_expansion"),
+      vegetationLossUrl: layerUrl("vegetation_loss"),
+      vegetationGainUrl: layerUrl("vegetation_gain"),
+      agriculturalLossUrl: layerUrl("agricultural_loss"),
+      agriculturalGainUrl: layerUrl("agricultural_gain"),
       waterGainUrl: layerUrl("water_gain"),
       waterLossUrl: layerUrl("water_loss"),
+      uncertainUrl: layerUrl("uncertain"),
       ndviDifferenceUrl: layerUrl("ndvi_difference"),
     },
   };

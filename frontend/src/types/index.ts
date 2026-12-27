@@ -30,7 +30,11 @@ export type LayerKey =
   | "ndviHeatmap"
   | "changeMask"
   | "urbanGrowth"
+  | "vegetationLoss"
+  | "vegetationGain"
   | "waterBodies"
+  | "agriculturalChanges"
+  | "uncertainAreas"
   | "hotspots";
 
 export type AnalysisStatus = "idle" | "queued" | "processing" | "completed" | "error";
@@ -189,8 +193,13 @@ export interface AnalysisResult {
     classesAfterUrl?: string;
     changeOverlayUrl: string;
     urbanExpansionUrl?: string;
+    vegetationLossUrl?: string;
+    vegetationGainUrl?: string;
+    agriculturalLossUrl?: string;
+    agriculturalGainUrl?: string;
     waterLossUrl?: string;
     waterGainUrl?: string;
+    uncertainUrl?: string;
     ndviDifferenceUrl?: string;
   };
 }
