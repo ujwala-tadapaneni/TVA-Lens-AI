@@ -47,7 +47,7 @@ from config import (
 from supabase_history import History
 from models import AnalyzeRequest, BoundaryRequest, ChatRequest, LoginRequest, RegisterRequest, TimelineRequest
 from report import build_analysis_pdf
-from services import ai_service, auth_service, earth_engine_service as ee_service
+from services import account_service, ai_service, auth_service, earth_engine_service as ee_service
 from services.validation_service import (
     build_blind_review_pdf,
     evaluate_reference_csv,
@@ -66,6 +66,8 @@ SAFE_ID_PATTERN = re.compile(r"^[a-zA-Z0-9_-]{4,64}$")
 
 _jobs_lock = threading.Lock()
 _active_jobs: set[str] = set()
+_active_jobs_by_owner: dict[str, set[str]] = {}
+MAX_CONCURRENT_PER_USER = 2
 _ee_test_lock = threading.Lock()
 _last_ee_test_ts: float = 0.0
 EE_TEST_COOLDOWN_SECONDS = 5.0
@@ -80,7 +82,7 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=ALLOWED_ORIGINS,
     allow_credentials=False,
-    allow_methods=["GET", "POST", "OPTIONS"],
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
     allow_headers=["Content-Type", "Authorization"],
 )
 
@@ -166,6 +168,11 @@ def _background_runner(analysis_id: str, req: AnalyzeRequest, mode: str, owner: 
     finally:
         with _jobs_lock:
             _active_jobs.discard(analysis_id)
+            owner_key = owner or "local"
+            if owner_key in _active_jobs_by_owner:
+                _active_jobs_by_owner[owner_key].discard(analysis_id)
+                if not _active_jobs_by_owner[owner_key]:
+                    _active_jobs_by_owner.pop(owner_key, None)
 
 
 @app.api_route("/", methods=["GET", "HEAD"], include_in_schema=False)
@@ -395,6 +402,87 @@ def download(request: Request, name: str, mime: str, extension: str) -> Response
                     headers={"Content-Disposition": f'attachment; filename="{filename}"'})
 
 
+@private.get("/api/account/profile")
+def api_get_profile(request: Request) -> dict[str, Any]:
+    return account_service.get_profile(CLOUD, request.state.owner)
+
+
+@private.put("/api/account/profile")
+def api_update_profile(request: Request, payload: dict[str, Any]) -> dict[str, Any]:
+    return account_service.update_profile(CLOUD, request.state.owner, payload)
+
+
+@private.get("/api/account/preferences")
+def api_get_preferences(request: Request) -> dict[str, Any]:
+    return account_service.get_preferences(CLOUD, request.state.owner)
+
+
+@private.put("/api/account/preferences")
+def api_update_preferences(request: Request, payload: dict[str, Any]) -> dict[str, Any]:
+    return account_service.update_preferences(CLOUD, request.state.owner, payload)
+
+
+@private.get("/api/account/saved-locations")
+def api_list_saved_locations(request: Request) -> dict[str, Any]:
+    items = account_service.list_saved_locations(CLOUD, request.state.owner)
+    return {"count": len(items), "locations": items}
+
+
+@private.post("/api/account/saved-locations", status_code=201)
+def api_create_saved_location(request: Request, payload: dict[str, Any]) -> dict[str, Any]:
+    return account_service.create_saved_location(CLOUD, request.state.owner, payload)
+
+
+@private.patch("/api/account/saved-locations/{loc_id}")
+def api_update_saved_location(request: Request, loc_id: str, payload: dict[str, Any]) -> dict[str, Any]:
+    return account_service.update_saved_location(CLOUD, request.state.owner, loc_id, payload)
+
+
+@private.delete("/api/account/saved-locations/{loc_id}")
+def api_delete_saved_location(request: Request, loc_id: str) -> dict[str, Any]:
+    return account_service.delete_saved_location(CLOUD, request.state.owner, loc_id)
+
+
+@private.get("/api/account/summary")
+def api_account_summary(request: Request) -> dict[str, Any]:
+    local_items = [] if CLOUD else list_analysis_history()
+    return account_service.build_account_summary(CLOUD, request.state.owner, local_items)
+
+
+@private.patch("/api/history/{analysis_id}")
+def rename_history_item(request: Request, analysis_id: str, payload: dict[str, Any]) -> dict[str, Any]:
+    new_name = str(payload.get("location", "")).strip()[:120]
+    if not new_name:
+        raise HTTPException(422, "location name must not be empty")
+    if CLOUD:
+        CLOUD.update(request.state.owner, analysis_id, {"location": new_name})
+        return {"analysis_id": analysis_id, "location": new_name}
+    analysis_dir = _validate_analysis_id(analysis_id)
+    for fname in ("request.json", "results.json"):
+        p = analysis_dir / fname
+        if p.exists():
+            d = json.loads(p.read_text(encoding="utf-8"))
+            d["location"] = new_name
+            p.write_text(json.dumps(d, indent=2), encoding="utf-8")
+    return {"analysis_id": analysis_id, "location": new_name}
+
+
+@private.delete("/api/history/{analysis_id}")
+def delete_history_item(request: Request, analysis_id: str) -> dict[str, Any]:
+    import shutil
+    if CLOUD:
+        CLOUD.call(
+            "DELETE",
+            "/rest/v1/terralens_searches",
+            params={"analysis_id": f"eq.{analysis_id}", "owner_id": f"eq.{request.state.owner}"},
+            headers={"Prefer": "return=representation"},
+        )
+    analysis_dir = DATA_DIR / analysis_id
+    if analysis_dir.exists() and SAFE_ID_PATTERN.match(analysis_id):
+        shutil.rmtree(analysis_dir, ignore_errors=True)
+    return {"deleted": True, "analysis_id": analysis_id}
+
+
 @private.get("/api/history/{analysis_id}/archive")
 def get_archive(request: Request, analysis_id: str) -> Response:
     if not CLOUD:
@@ -468,15 +556,22 @@ def create_analysis(request: Request, req: AnalyzeRequest, background_tasks: Bac
 
     analysis_id = uuid.uuid4().hex if CLOUD else uuid.uuid4().hex[:12]
 
+    owner = request.state.owner
+    owner_key = owner or "local"
     with _jobs_lock:
         if len(_active_jobs) >= MAX_CONCURRENT_ANALYSES:
             raise HTTPException(
                 status_code=429,
                 detail="Processing capacity exceeded; please retry shortly",
             )
+        user_jobs = _active_jobs_by_owner.setdefault(owner_key, set())
+        if len(user_jobs) >= MAX_CONCURRENT_PER_USER:
+            raise HTTPException(
+                status_code=429,
+                detail="You already have the maximum number of analyses running. Please wait for one to finish.",
+            )
         _active_jobs.add(analysis_id)
-
-    owner = request.state.owner
+        user_jobs.add(analysis_id)
     try:
         analysis_dir = DATA_DIR / analysis_id
         analysis_dir.mkdir(parents=True, exist_ok=True)

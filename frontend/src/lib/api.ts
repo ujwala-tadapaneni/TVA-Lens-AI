@@ -28,6 +28,9 @@ import type {
   LandCoverClass,
   PixelInspectionResult,
   ReportPayload,
+  SavedLocation,
+  UserPreferences,
+  UserProfile,
   ValidationMetrics,
 } from "@/types";
 
@@ -784,6 +787,83 @@ export const terraApi = {
     link.click();
     link.remove();
     window.setTimeout(() => URL.revokeObjectURL(link.href), 30000);
+  },
+
+  async downloadJson(id: string) {
+    const { data } = await apiClient.get<Blob>(
+      `/api/export/${encodeURIComponent(id)}/json`,
+      { responseType: "blob" }
+    );
+    const link = document.createElement("a");
+    link.download = `terralens-${id}.json`;
+    link.href = URL.createObjectURL(data);
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    window.setTimeout(() => URL.revokeObjectURL(link.href), 30000);
+  },
+
+  async renameHistory(id: string, location: string) {
+    return (await apiClient.patch(`/api/history/${encodeURIComponent(id)}`, { location })).data;
+  },
+
+  async deleteHistory(id: string) {
+    return (await apiClient.delete(`/api/history/${encodeURIComponent(id)}`)).data;
+  },
+
+  async getAccountSummary(): Promise<{
+    total_analyses: number;
+    total_reports: number;
+    saved_locations_count: number;
+    completed_validations: number;
+    cumulative_area_analyzed_km2: number;
+    area_note: string;
+    most_recent_analysis: HistoryPage["analyses"][number] | null;
+    recent_analyses: HistoryPage["analyses"];
+    saved_locations: SavedLocation[];
+  }> {
+    return (await apiClient.get("/api/account/summary")).data;
+  },
+
+  async getProfile(): Promise<UserProfile> {
+    return (await apiClient.get("/api/account/profile")).data;
+  },
+
+  async updateProfile(payload: Partial<UserProfile>): Promise<UserProfile> {
+    return (await apiClient.put("/api/account/profile", payload)).data;
+  },
+
+  async getPreferences(): Promise<UserPreferences> {
+    return (await apiClient.get("/api/account/preferences")).data;
+  },
+
+  async updatePreferences(payload: Partial<UserPreferences>): Promise<UserPreferences> {
+    return (await apiClient.put("/api/account/preferences", payload)).data;
+  },
+
+  async listSavedLocations(): Promise<{ count: number; locations: SavedLocation[] }> {
+    return (await apiClient.get("/api/account/saved-locations")).data;
+  },
+
+  async createSavedLocation(payload: {
+    location_name: string;
+    custom_name: string;
+    latitude: number;
+    longitude: number;
+    selection_type: "radius" | "polygon";
+    radius_km?: number | null;
+    polygon_geometry?: GeoJSON.Polygon | null;
+    notes?: string;
+  }): Promise<SavedLocation> {
+    return (await apiClient.post("/api/account/saved-locations", payload)).data;
+  },
+
+  async updateSavedLocation(id: string, payload: { custom_name?: string; notes?: string }): Promise<SavedLocation> {
+    return (await apiClient.patch(`/api/account/saved-locations/${encodeURIComponent(id)}`, payload)).data;
+  },
+
+  async deleteSavedLocation(id: string) {
+    return (await apiClient.delete(`/api/account/saved-locations/${encodeURIComponent(id)}`)).data;
   },
 
   isMockMode(): boolean {

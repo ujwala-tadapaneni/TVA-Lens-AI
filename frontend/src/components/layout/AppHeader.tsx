@@ -1,5 +1,6 @@
 "use client";
 
+import { AccountMenu } from "./AccountMenu";
 import { HistoryButton } from "./HistoryAccess";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
@@ -112,6 +113,7 @@ export function AppHeader() {
           </div>
 
           <HistoryButton />
+          <AccountMenu />
           <Badge
             variant="outline"
             className="hidden border-[#203047] bg-[#111C2E] text-[11px] text-slate-300 sm:inline-flex"

@@ -348,3 +348,47 @@ export interface HealthResponse {
   gpuAvailable: boolean;
   mode: "mock" | "live";
 }
+
+export interface UserProfile {
+  id: string;
+  full_name: string;
+  avatar_url?: string | null;
+  organization: string;
+  occupation: string;
+  country: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface UserPreferences {
+  user_id: string;
+  default_location: string;
+  default_radius: number;
+  preferred_map_layer: string;
+  preferred_measurement_unit: "km2" | "ha" | "m2" | string;
+  default_start_year: number;
+  default_end_year: number;
+  overlay_opacity: number;
+  notification_preferences: {
+    analysis_complete?: boolean;
+    validation_reminder?: boolean;
+    [key: string]: unknown;
+  };
+  created_at: string;
+  updated_at: string;
+}
+
+export interface SavedLocation {
+  id: string;
+  user_id: string;
+  location_name: string;
+  custom_name: string;
+  latitude: number;
+  longitude: number;
+  selection_type: "radius" | "polygon";
+  radius_km: number | null;
+  polygon_geometry: GeoJSON.Polygon | null;
+  notes: string;
+  created_at: string;
+  updated_at: string;
+}

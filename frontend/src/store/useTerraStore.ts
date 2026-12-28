@@ -89,17 +89,30 @@ interface TerraState {
   setChatOpen: (open: boolean) => void;
   addChatMessage: (message: ChatMessage) => void;
   resetChat: () => void;
+  resetWorkspace: () => void;
 }
 
 export const ACTIVE_ANALYSIS_STORAGE_KEY = "terralens.analysisId";
+let _storageScopeUserId: string | null = null;
+
+export function setActiveStorageScope(userId: string | null) {
+  _storageScopeUserId = userId;
+}
+
+function getScopedStorageKey(): string {
+  return _storageScopeUserId
+    ? `terralens.${_storageScopeUserId}.analysisId`
+    : ACTIVE_ANALYSIS_STORAGE_KEY;
+}
 
 function persistAnalysisId(analysisId: string | null) {
   if (typeof window === "undefined") return;
   try {
+    const key = getScopedStorageKey();
     if (analysisId) {
-      window.localStorage.setItem(ACTIVE_ANALYSIS_STORAGE_KEY, analysisId);
+      window.localStorage.setItem(key, analysisId);
     } else {
-      window.localStorage.removeItem(ACTIVE_ANALYSIS_STORAGE_KEY);
+      window.localStorage.removeItem(key);
     }
   } catch (error) {
     console.error("Unable to persist the active analysis ID.", error);
@@ -419,4 +432,31 @@ export const useTerraStore = create<TerraState>((set, get) => ({
     })),
 
   resetChat: () => set({ chatMessages: [INITIAL_CHAT_MESSAGE] }),
+
+  resetWorkspace: () => {
+    releaseComparisonAssets(get().results);
+    persistAnalysisId(null);
+    set({
+      selectedLocation: DEFAULT_LOCATION,
+      startYear: 2019,
+      endYear: 2026,
+      activeTimelineYear: 2026,
+      radiusKm: 1,
+      latestAvailable: false,
+      analysisSelection: null,
+      drawMode: "pan",
+      drawnPolygon: null,
+      drawnAreaSqKm: null,
+      layers: INITIAL_LAYERS,
+      analysisId: "",
+      analysisStatus: "idle",
+      progress: 0,
+      progressStage: "Ready",
+      errorMessage: null,
+      results: EMPTY_ANALYSIS_RESULT,
+      selectedHotspotId: null,
+      inspectedPixel: null,
+      chatMessages: [INITIAL_CHAT_MESSAGE],
+    });
+  },
 }));

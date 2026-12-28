@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import {
+  Bookmark,
   Calendar,
   Compass,
   Layers,
@@ -38,6 +39,8 @@ import { useTerraStore } from "@/store/useTerraStore";
 export function AnalysisSidebar() {
   const [searchQuery, setSearchQuery] = useState("");
   const [searchingPlace, setSearchingPlace] = useState(false);
+  const [savingLocation, setSavingLocation] = useState(false);
+  const [saveFeedback, setSaveFeedback] = useState<string | null>(null);
   const [backendLocations, setBackendLocations] = useState(PRESET_LOCATIONS);
   const [geocodedLocations, setGeocodedLocations] = useState<typeof PRESET_LOCATIONS>([]);
   const { runAnalysis } = useAnalysisRunner();
@@ -380,6 +383,46 @@ export function AnalysisSidebar() {
             </>
           )}
         </Button>
+
+        {analysisSelection && (
+          <div className="space-y-1">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={savingLocation}
+              onClick={async () => {
+                setSavingLocation(true);
+                setSaveFeedback(null);
+                try {
+                  await terraApi.createSavedLocation({
+                    location_name: selectedLocation.name,
+                    custom_name: `${selectedLocation.name} (${analysisSelection.mode})`,
+                    latitude: analysisSelection.latitude,
+                    longitude: analysisSelection.longitude,
+                    selection_type: analysisSelection.mode,
+                    radius_km: analysisSelection.mode === "radius" ? analysisSelection.radiusKm : null,
+                    polygon_geometry:
+                      analysisSelection.mode === "polygon" ? analysisSelection.geometry.geometry : null,
+                    notes: "",
+                  });
+                  setSaveFeedback("Saved to your account.");
+                } catch (err) {
+                  setSaveFeedback(err instanceof Error ? err.message : "Could not save location.");
+                } finally {
+                  setSavingLocation(false);
+                }
+              }}
+              className="h-8 w-full gap-1.5 border-[#203047] bg-[#060B14] text-xs text-slate-200 hover:bg-[#111C2E]"
+            >
+              {savingLocation ? <Loader2 className="size-3.5 animate-spin" /> : <Bookmark className="size-3.5 text-[#00C8FF]" />}
+              <span>Save Location</span>
+            </Button>
+            {saveFeedback && (
+              <p className="text-center text-[10px] text-[#00E5A0]">{saveFeedback}</p>
+            )}
+          </div>
+        )}
 
         {!analysisSelection && !isRunning && (
           <p className="text-[10px] text-amber-300/80">

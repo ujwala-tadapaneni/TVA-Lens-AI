@@ -12,6 +12,7 @@ import {
   X,
 } from "lucide-react";
 import { toast } from "sonner";
+import { useAuth } from "@/components/auth/AuthProvider";
 import { cloud, supabase } from "@/lib/supabase";
 import { terraApi, type HistoryPage } from "@/lib/api";
 import {
@@ -37,110 +38,42 @@ const EMPTY_FILTERS: HistoryFilters = {
   selection_type: "",
 };
 
-function clearAccount() {
-  try {
-    localStorage.removeItem(ACTIVE_ANALYSIS_STORAGE_KEY);
-  } finally {
-    window.location.replace("/analysis");
-  }
-}
-
-function useHistoryAuth() {
-  const path = usePathname();
-  const [user, setUser] = useState<string | null | undefined>();
-  const [message, setMessage] = useState("");
-  const [busy, setBusy] = useState(false);
-
-  useEffect(() => {
-    if (!supabase) return;
-    let previous: string | null = null;
-    const { data } = supabase.auth.onAuthStateChange((_, session) => {
-      const next = session?.user.id ?? null;
-      if (previous && previous !== next) {
-        setUser(null);
-        clearAccount();
-        return;
-      }
-      previous = next;
-      setUser(next);
-    });
-    return () => data.subscription.unsubscribe();
-  }, []);
-
-  const signIn = async (event: React.FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    if (!supabase || busy) return;
-    const form = new FormData(event.currentTarget);
-    setBusy(true);
-    setMessage("");
-    try {
-      const { error } = await supabase.auth.signInWithPassword({
-        email: String(form.get("email")).trim(),
-        password: String(form.get("password")),
-      });
-      if (error) setMessage(error.message);
-    } catch {
-      setMessage("Could not reach Supabase. Check your connection and retry.");
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  if (!cloud || path === "/") return { children: true as const, signIn };
-  if (terraApi.isMockMode()) {
-    return { children: false as const, view: <p className="p-8">Set NEXT_PUBLIC_USE_MOCK=false to enable saved analyses.</p> };
-  }
-  if (user === undefined) {
-    const configured =
-      process.env.NEXT_PUBLIC_SUPABASE_URL &&
-      process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY;
-    return {
-      children: false as const,
-      view: <p className="p-8">{configured ? "Checking your session…" : "Check the Supabase frontend environment."}</p>,
-    };
-  }
-  if (user) return { children: true as const, signIn };
-
-  return {
-    children: false as const,
-    signIn,
-    view: (
-      <main className="grid min-h-screen place-items-center p-5">
-        <form
-          className="w-full max-w-sm space-y-5 rounded-2xl border border-[#203047] bg-[#0B1220] p-7 shadow-xl"
-          onSubmit={signIn}
-        >
-          <p className="text-xs font-semibold tracking-widest text-[#00E5A0]">TVA LENS AI</p>
-          <h1 className="text-2xl font-semibold">Sign in to your workspace</h1>
-          <p className="text-sm text-slate-400">Save each analysis and reopen your maps and reports on any device.</p>
-          {(["email", "password"] as const).map((name) => (
-            <label className="block text-sm" key={name}>
-              {name === "email" ? "Email" : "Password"}
-              <input
-                required
-                type={name}
-                name={name}
-                autoComplete={name === "email" ? "email" : "current-password"}
-                className="mt-2 block w-full rounded-lg border border-slate-700 bg-[#060B14] px-3 py-2 text-white focus:border-[#00E5A0]"
-              />
-            </label>
-          ))}
-          {message && <p role="alert" className="text-sm text-rose-300">{message}</p>}
-          <button
-            disabled={busy}
-            className="w-full rounded-lg bg-[#00E5A0] p-2.5 font-semibold text-slate-950 disabled:opacity-60"
-          >
-            {busy ? "Signing in…" : "Sign in"}
-          </button>
-        </form>
-      </main>
-    ),
-  };
-}
+const PUBLIC_ROUTE_PREFIXES = [
+  "/login",
+  "/signup",
+  "/forgot-password",
+  "/reset-password",
+  "/auth/callback",
+];
 
 export function HistoryAccess({ children }: { children: React.ReactNode }) {
-  const auth = useHistoryAuth();
-  return auth.children ? children : auth.view ?? null;
+  const path = usePathname() || "/";
+  const router = useRouter();
+  const { user, loading, isCloudConfigured } = useAuth();
+  const isPublic = path === "/" || PUBLIC_ROUTE_PREFIXES.some((p) => path.startsWith(p));
+
+  useEffect(() => {
+    if (!isCloudConfigured || isPublic || loading || user) return;
+    const next = encodeURIComponent(path);
+    router.replace(`/login?next=${next}`);
+  }, [isCloudConfigured, isPublic, loading, path, router, user]);
+
+  if (!isCloudConfigured || isPublic) return <>{children}</>;
+  if (loading) {
+    return (
+      <main className="grid min-h-screen place-items-center bg-[#060B14] p-6 text-sm text-slate-300">
+        Verifying your session…
+      </main>
+    );
+  }
+  if (!user) {
+    return (
+      <main className="grid min-h-screen place-items-center bg-[#060B14] p-6 text-sm text-slate-400">
+        Redirecting to sign in…
+      </main>
+    );
+  }
+  return <>{children}</>;
 }
 
 export function HistoryButton() {
